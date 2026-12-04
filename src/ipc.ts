@@ -3,11 +3,23 @@
 // mock this one module.
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { message, open, save } from "@tauri-apps/plugin-dialog";
 
 /** Reads a file through the Rust `read_file` command. Bytes arrive as binary, not JSON. */
 export function readFile(path: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("read_file", { path });
+}
+
+/**
+ * Writes a file through the Rust `write_file` command, replacing it atomically.
+ * The bytes are the raw request body; the path goes in a header, URL-encoded
+ * because headers are ASCII only.
+ */
+export function writeFile(path: string, bytes: Uint8Array): Promise<void> {
+  return invoke<void>("write_file", bytes, {
+    headers: { "x-file-path": encodeURIComponent(path) },
+  });
 }
 
 /** Shows the native "Open" dialog for one PDF. Resolves to null if the user cancels. */
@@ -16,6 +28,48 @@ export function pickPdfFile(filterName: string): Promise<string | null> {
     multiple: false,
     directory: false,
     filters: [{ name: filterName, extensions: ["pdf"] }],
+  });
+}
+
+/** Shows the native "Save" dialog for a PDF. Resolves to null if the user cancels. */
+export function pickSavePath(defaultPath: string, filterName: string): Promise<string | null> {
+  return save({ defaultPath, filters: [{ name: filterName, extensions: ["pdf"] }] });
+}
+
+export type UnsavedChoice = "save" | "discard" | "cancel";
+
+export interface UnsavedDialogTexts {
+  title: string;
+  message: string;
+  save: string;
+  discard: string;
+  cancel: string;
+}
+
+/** Asks what to do with unsaved changes. Closing the dialog counts as cancel. */
+export async function askUnsavedChanges(texts: UnsavedDialogTexts): Promise<UnsavedChoice> {
+  // With custom buttons the dialog resolves to the label of the pressed one.
+  const pressed = await message(texts.message, {
+    title: texts.title,
+    kind: "warning",
+    buttons: { yes: texts.save, no: texts.discard, cancel: texts.cancel },
+  });
+  if (pressed === texts.save) return "save";
+  if (pressed === texts.discard) return "discard";
+  return "cancel";
+}
+
+export function setWindowTitle(title: string): Promise<void> {
+  return getCurrentWindow().setTitle(title);
+}
+
+/**
+ * Calls `mayClose` when the user tries to close the window; the window stays
+ * open if it resolves to false. Resolves to a function that stops listening.
+ */
+export function onCloseRequested(mayClose: () => Promise<boolean>): Promise<() => void> {
+  return getCurrentWindow().onCloseRequested(async (event) => {
+    if (!(await mayClose())) event.preventDefault();
   });
 }
 

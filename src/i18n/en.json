@@ -1,18 +1,24 @@
 {
   "app": {
-    "name": "Vapisa PDF Tools"
+    "name": "Vapisa PDF Tools",
+    "windowTitle": "{file} - {app}"
   },
   "toolbar": {
     "open": "Open",
+    "save": "Save",
+    "saveAs": "Save as",
     "undo": "Undo",
     "redo": "Redo",
     "rotateLeft": "Rotate left",
     "rotateRight": "Rotate right",
     "delete": "Delete",
+    "extract": "Extract",
+    "extractHint": "Save the selected pages as a new PDF",
     "withShortcut": "{label} ({shortcut})",
     "pageCount": "{count} page | {count} pages",
     "selected": "{count} selected",
-    "opening": "Opening {name}..."
+    "opening": "Opening {name}...",
+    "saving": "Saving {name}..."
   },
   "empty": {
     "title": "Open a PDF to get started",
@@ -26,12 +32,26 @@
   "dialog": {
     "pdfFilter": "PDF documents"
   },
+  "unsaved": {
+    "title": "Unsaved changes",
+    "message": "Do you want to save the changes to {name}?",
+    "save": "Save",
+    "discard": "Don't save",
+    "cancel": "Cancel"
+  },
+  "files": {
+    "extractPage": "{name} - page {page}",
+    "extractRange": "{name} - pages {from}-{to}",
+    "extractMany": "{name} - extracted"
+  },
   "page": {
     "label": "Page {number}"
   },
   "errors": {
     "openFailed": "Could not open {name}",
     "notPdf": "Only PDF files can be opened",
+    "saveFailed": "Could not save {name}. The file may be open in another program, or the folder may be read-only.",
+    "saveProtected": "This PDF is password-protected, so it cannot be saved with changes",
     "dismiss": "Dismiss"
   }
 }

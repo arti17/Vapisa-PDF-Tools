@@ -3,7 +3,7 @@ import { useI18n } from "vue-i18n";
 import { shortcutLabel, type ShortcutAction } from "../composables/shortcuts";
 import { useDocumentStore } from "../stores/document";
 
-defineEmits<{ open: [] }>();
+defineEmits<{ open: []; save: []; saveAs: []; extract: [] }>();
 
 const { t } = useI18n();
 const store = useDocumentStore();
@@ -16,9 +16,34 @@ function tooltip(label: string, action: ShortcutAction): string {
 
 <template>
   <header class="toolbar">
-    <button class="toolbar__button toolbar__button--primary" type="button" @click="$emit('open')">
-      {{ t("toolbar.open") }}
-    </button>
+    <div class="toolbar__group">
+      <button
+        class="toolbar__button toolbar__button--primary"
+        type="button"
+        :title="tooltip(t('toolbar.open'), 'open')"
+        @click="$emit('open')"
+      >
+        {{ t("toolbar.open") }}
+      </button>
+      <button
+        class="toolbar__button"
+        type="button"
+        :disabled="!store.canSave"
+        :title="tooltip(t('toolbar.save'), 'save')"
+        @click="$emit('save')"
+      >
+        {{ t("toolbar.save") }}
+      </button>
+      <button
+        class="toolbar__button"
+        type="button"
+        :disabled="!store.canSaveAs"
+        :title="tooltip(t('toolbar.saveAs'), 'saveAs')"
+        @click="$emit('saveAs')"
+      >
+        {{ t("toolbar.saveAs") }}
+      </button>
+    </div>
 
     <div class="toolbar__group">
       <button
@@ -69,13 +94,24 @@ function tooltip(label: string, action: ShortcutAction): string {
       >
         {{ t("toolbar.delete") }}
       </button>
+      <button
+        class="toolbar__button"
+        type="button"
+        :disabled="!store.canExtract"
+        :title="t('toolbar.extractHint')"
+        @click="$emit('extract')"
+      >
+        {{ t("toolbar.extract") }}
+      </button>
     </div>
 
     <span v-if="store.openingName" class="toolbar__status">
       {{ t("toolbar.opening", { name: store.openingName }) }}
     </span>
-    <template v-else-if="store.fileName">
-      <span class="toolbar__file" :title="store.filePath ?? undefined">{{ store.fileName }}</span>
+    <span v-else-if="store.savingName" class="toolbar__status">
+      {{ t("toolbar.saving", { name: store.savingName }) }}
+    </span>
+    <template v-else-if="store.hasDocument">
       <span class="toolbar__status">
         {{ t("toolbar.pageCount", { count: store.pages.length }, store.pages.length) }}
       </span>
@@ -89,8 +125,10 @@ function tooltip(label: string, action: ShortcutAction): string {
 <style scoped>
 .toolbar {
   display: flex;
+  /* Nine buttons do not fit in the narrowest window; they wrap to a second row. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 8px 12px;
   background: #fff;
   border-bottom: 1px solid #ddd;
@@ -140,14 +178,6 @@ function tooltip(label: string, action: ShortcutAction): string {
 .toolbar__button--primary:hover:not(:disabled) {
   background: var(--brand-gradient);
   filter: brightness(0.95);
-}
-
-.toolbar__file {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
 }
 
 .toolbar__status {

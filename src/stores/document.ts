@@ -1,12 +1,13 @@
 import { defineStore } from "pinia";
 import { computed, markRaw, ref, shallowRef } from "vue";
-import { readFile } from "../ipc";
+import { readFile, writeFile } from "../ipc";
+import { buildPdf, ProtectedPdfError } from "../pdf/build";
 import { closePdf, loadPdf, releaseSource } from "../pdf/render";
 import { pageKey, type PageRef, type Rotation, type Source } from "../pdf/types";
 
 /** An error to show to the user: an i18n key plus its parameters. */
 export interface DocumentError {
-  key: "errors.openFailed" | "errors.notPdf";
+  key: "errors.openFailed" | "errors.notPdf" | "errors.saveFailed" | "errors.saveProtected";
   name?: string;
 }
 
@@ -30,6 +31,12 @@ export function isPdfPath(path: string): boolean {
   return path.toLowerCase().endsWith(".pdf");
 }
 
+/** Replaces the file name in a path, keeping the folder and its separator style. */
+export function siblingPath(path: string, fileName: string): string {
+  const folderEnd = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return path.slice(0, folderEnd + 1) + fileName;
+}
+
 export const useDocumentStore = defineStore("document", () => {
   // The document itself. Edits never change this array or its PageRef
   // objects in place: every edit installs a new array, which is what makes
@@ -42,6 +49,8 @@ export const useDocumentStore = defineStore("document", () => {
   const filePath = ref<string | null>(null);
   /** Name of the file being opened, or null when idle. */
   const openingName = ref<string | null>(null);
+  /** Name of the file being written, or null when idle. */
+  const savingName = ref<string | null>(null);
   const error = ref<DocumentError | null>(null);
 
   // Undo/redo: snapshots of `pages` before (past) and after (future) the
@@ -65,6 +74,16 @@ export const useDocumentStore = defineStore("document", () => {
   const canUndo = computed(() => past.value.length > 0);
   const canRedo = computed(() => future.value.length > 0);
   const selectedCount = computed(() => selectedKeys.value.size);
+  /** Selected pages in document order. */
+  const selectedPages = computed(() =>
+    pages.value.filter((page) => selectedKeys.value.has(pageKey(page))),
+  );
+  // A PDF cannot have zero pages, so an emptied document cannot be written.
+  const canSaveAs = computed(
+    () => hasDocument.value && pages.value.length > 0 && savingName.value === null,
+  );
+  const canSave = computed(() => canSaveAs.value && dirty.value);
+  const canExtract = computed(() => selectedCount.value > 0 && savingName.value === null);
 
   // Each open gets a number; a result is applied only if no newer open has
   // started since, so a slow file cannot replace one opened after it.
@@ -126,6 +145,58 @@ export const useDocumentStore = defineStore("document", () => {
 
   function clearError(): void {
     error.value = null;
+  }
+
+  // --- Saving ---
+
+  /** Builds a PDF from `pagesToWrite` and writes it to `path`. Resolves to whether it worked. */
+  async function writePdf(path: string, pagesToWrite: PageRef[]): Promise<boolean> {
+    if (savingName.value !== null) return false;
+    const name = baseName(path);
+    savingName.value = name;
+    error.value = null;
+
+    try {
+      await writeFile(path, await buildPdf(pagesToWrite, sources.value));
+      return true;
+    } catch (cause) {
+      console.error(`Failed to save ${path}`, cause);
+      error.value =
+        cause instanceof ProtectedPdfError
+          ? { key: "errors.saveProtected" }
+          : { key: "errors.saveFailed", name };
+      return false;
+    } finally {
+      savingName.value = null;
+    }
+  }
+
+  /**
+   * Writes the document to `path` and makes that the document's file. The
+   * document is not re-read from disk: pages keep pointing at the sources in
+   * memory, so the undo history stays valid after saving.
+   */
+  async function saveAs(path: string): Promise<boolean> {
+    if (!canSaveAs.value) return false;
+    const written = pages.value;
+    if (!(await writePdf(path, written))) return false;
+    filePath.value = path;
+    // Not `pages.value`: an edit made while the file was being written must
+    // still count as unsaved.
+    savedPages.value = written;
+    return true;
+  }
+
+  /** Writes the document over its own file. Resolves to false if there is nothing to save. */
+  async function save(): Promise<boolean> {
+    if (!canSave.value || filePath.value === null) return false;
+    return saveAs(filePath.value);
+  }
+
+  /** Writes the selected pages to a new file. The open document is not changed. */
+  async function extractSelected(path: string): Promise<boolean> {
+    if (!canExtract.value) return false;
+    return writePdf(path, selectedPages.value);
   }
 
   // --- Selection ---
@@ -229,11 +300,19 @@ export const useDocumentStore = defineStore("document", () => {
     hasDocument,
     dirty,
     openingName,
+    savingName,
     error,
     openPdf,
     openDropped,
     clearError,
+    canSave,
+    canSaveAs,
+    canExtract,
+    save,
+    saveAs,
+    extractSelected,
     selectedKeys,
+    selectedPages,
     selectedCount,
     isSelected,
     clickPage,

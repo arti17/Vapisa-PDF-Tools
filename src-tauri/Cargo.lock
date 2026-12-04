@@ -3668,6 +3668,7 @@ dependencies = [
 name = "vapisa-pdf-tools"
 version = "0.1.0"
 dependencies = [
+ "percent-encoding",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

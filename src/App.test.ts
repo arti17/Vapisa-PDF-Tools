@@ -3,12 +3,18 @@ import { createPinia } from "pinia";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App.vue";
 import { i18n } from "./i18n";
+import { setWindowTitle } from "./ipc";
 import en from "./i18n/en.json";
 
 // Neither Tauri nor pdf.js is available in jsdom.
 vi.mock("./ipc", () => ({
   readFile: vi.fn(),
+  writeFile: vi.fn(),
   pickPdfFile: vi.fn(),
+  pickSavePath: vi.fn(),
+  askUnsavedChanges: vi.fn(),
+  setWindowTitle: vi.fn(async () => {}),
+  onCloseRequested: vi.fn(async () => () => {}),
   onFileDrop: vi.fn(async () => () => {}),
 }));
 vi.mock("./pdf/render", () => ({
@@ -26,5 +32,6 @@ describe("App", () => {
 
     expect(wrapper.find("button").text()).toBe(en.toolbar.open);
     expect(wrapper.find("h1").text()).toBe(en.empty.title);
+    expect(setWindowTitle).toHaveBeenLastCalledWith(en.app.name);
   });
 });

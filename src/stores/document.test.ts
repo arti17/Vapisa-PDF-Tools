@@ -1,17 +1,26 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { readFile } from "../ipc";
+import { readFile, writeFile } from "../ipc";
+import { buildPdf, ProtectedPdfError } from "../pdf/build";
 import { closePdf, loadPdf, releaseSource, type LoadedPdf } from "../pdf/render";
 import { pageKey } from "../pdf/types";
-import { baseName, HISTORY_LIMIT, isPdfPath, useDocumentStore } from "./document";
+import { baseName, HISTORY_LIMIT, isPdfPath, siblingPath, useDocumentStore } from "./document";
 
 // The store is tested without Tauri and without pdf.js.
-vi.mock("../ipc", () => ({ readFile: vi.fn() }));
+vi.mock("../ipc", () => ({ readFile: vi.fn(), writeFile: vi.fn() }));
+// buildPdf is replaced, but the error class it throws stays the real one.
+vi.mock("../pdf/build", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../pdf/build")>()),
+  buildPdf: vi.fn(),
+}));
 vi.mock("../pdf/render", () => ({
   closePdf: vi.fn(),
   loadPdf: vi.fn(),
   releaseSource: vi.fn(),
 }));
+
+/** What the mocked buildPdf returns. */
+const BUILT_PDF = new Uint8Array([37, 80, 68, 70]);
 
 function fakePdf(pageCount: number): LoadedPdf {
   return {
@@ -27,6 +36,8 @@ beforeEach(() => {
   vi.mocked(loadPdf).mockReset();
   vi.mocked(releaseSource).mockReset();
   vi.mocked(closePdf).mockReset();
+  vi.mocked(writeFile).mockReset().mockResolvedValue();
+  vi.mocked(buildPdf).mockReset().mockResolvedValue(BUILT_PDF);
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -35,6 +46,14 @@ describe("baseName", () => {
     expect(baseName("C:\\Users\\me\\Report 2026.pdf")).toBe("Report 2026.pdf");
     expect(baseName("/Users/me/report.pdf")).toBe("report.pdf");
     expect(baseName("report.pdf")).toBe("report.pdf");
+  });
+});
+
+describe("siblingPath", () => {
+  it("replaces the file name and keeps the folder", () => {
+    expect(siblingPath("C:\\docs\\report.pdf", "part.pdf")).toBe("C:\\docs\\part.pdf");
+    expect(siblingPath("/docs/report.pdf", "part.pdf")).toBe("/docs/part.pdf");
+    expect(siblingPath("report.pdf", "part.pdf")).toBe("part.pdf");
   });
 });
 
@@ -455,5 +474,180 @@ describe("undo and redo", () => {
     expect(store.canUndo).toBe(false);
     expect(store.canRedo).toBe(false);
     expect(store.dirty).toBe(false);
+  });
+});
+
+describe("save", () => {
+  it("builds the current pages and writes them over the open file", async () => {
+    const { store, key } = await openDocument(4);
+    store.clickPage(key(2));
+    store.deleteSelected();
+    const pagesAtSave = store.pages;
+
+    await expect(store.save()).resolves.toBe(true);
+
+    expect(buildPdf).toHaveBeenCalledExactlyOnceWith(pagesAtSave, store.sources);
+    expect(writeFile).toHaveBeenCalledExactlyOnceWith("/docs/report.pdf", BUILT_PDF);
+    expect(store.dirty).toBe(false);
+    expect(store.savingName).toBeNull();
+  });
+
+  it("does nothing when there are no changes", async () => {
+    const { store } = await openDocument(3);
+
+    await expect(store.save()).resolves.toBe(false);
+
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("cannot save a document with no pages", async () => {
+    const { store } = await openDocument(2);
+    store.selectAll();
+    store.deleteSelected();
+
+    expect(store.canSave).toBe(false);
+    expect(store.canSaveAs).toBe(false);
+    await expect(store.save()).resolves.toBe(false);
+    await expect(store.saveAs("/docs/empty.pdf")).resolves.toBe(false);
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps the undo history, and undoing after a save makes the document dirty again", async () => {
+    const { store, key, order } = await openDocument(3);
+    store.clickPage(key(1));
+    store.deleteSelected();
+    await store.save();
+
+    store.undo();
+
+    expect(order()).toEqual([1, 2, 3]);
+    expect(store.dirty).toBe(true);
+    store.redo();
+    expect(store.dirty).toBe(false);
+  });
+
+  it("stays dirty and reports an error when writing fails", async () => {
+    vi.mocked(writeFile).mockRejectedValue("/docs/report.pdf: Access is denied");
+    const { store, key } = await openDocument(3);
+    store.clickPage(key(1));
+    store.deleteSelected();
+
+    await expect(store.save()).resolves.toBe(false);
+
+    expect(store.dirty).toBe(true);
+    expect(store.error).toEqual({ key: "errors.saveFailed", name: "report.pdf" });
+    expect(store.savingName).toBeNull();
+  });
+
+  it("reports a protected PDF with its own error", async () => {
+    vi.mocked(buildPdf).mockRejectedValue(new ProtectedPdfError());
+    const { store, key } = await openDocument(3);
+    store.clickPage(key(1));
+    store.rotateSelected("right");
+
+    await expect(store.save()).resolves.toBe(false);
+
+    expect(store.error).toEqual({ key: "errors.saveProtected" });
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("treats an edit made while the file is being written as unsaved", async () => {
+    let finishWrite!: () => void;
+    vi.mocked(writeFile).mockReturnValue(new Promise((resolve) => (finishWrite = resolve)));
+    const { store, key } = await openDocument(4);
+    store.clickPage(key(1));
+    store.deleteSelected();
+
+    const saving = store.save();
+    store.clickPage(key(2));
+    store.deleteSelected();
+    finishWrite();
+    await saving;
+
+    expect(store.dirty).toBe(true);
+    store.undo();
+    expect(store.dirty).toBe(false);
+  });
+
+  it("ignores a second save while one is running", async () => {
+    let finishWrite!: () => void;
+    vi.mocked(writeFile).mockReturnValue(new Promise((resolve) => (finishWrite = resolve)));
+    const { store, key } = await openDocument(3);
+    store.clickPage(key(1));
+    store.deleteSelected();
+
+    const first = store.save();
+    expect(store.savingName).toBe("report.pdf");
+    await expect(store.save()).resolves.toBe(false);
+    finishWrite();
+
+    await expect(first).resolves.toBe(true);
+    expect(writeFile).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("save as", () => {
+  it("writes to the new path and makes it the document's file", async () => {
+    const { store } = await openDocument(3);
+
+    await expect(store.saveAs("C:\\out\\copy.pdf")).resolves.toBe(true);
+
+    expect(writeFile).toHaveBeenCalledExactlyOnceWith("C:\\out\\copy.pdf", BUILT_PDF);
+    expect(store.filePath).toBe("C:\\out\\copy.pdf");
+    expect(store.fileName).toBe("copy.pdf");
+    expect(store.dirty).toBe(false);
+  });
+
+  it("keeps the old file when writing fails", async () => {
+    vi.mocked(writeFile).mockRejectedValue("disk full");
+    const { store } = await openDocument(3);
+
+    await expect(store.saveAs("/out/copy.pdf")).resolves.toBe(false);
+
+    expect(store.filePath).toBe("/docs/report.pdf");
+    expect(store.error).toEqual({ key: "errors.saveFailed", name: "copy.pdf" });
+  });
+});
+
+describe("extract", () => {
+  it("writes the selected pages in document order and leaves the document as it was", async () => {
+    const { store, key, order } = await openDocument(5);
+    // Selected out of order on purpose.
+    store.clickPage(key(4));
+    store.clickPage(key(2), { toggle: true });
+    const [source] = store.sources.values();
+
+    await expect(store.extractSelected("/out/part.pdf")).resolves.toBe(true);
+
+    expect(buildPdf).toHaveBeenCalledExactlyOnceWith(
+      [
+        { sourceId: source.id, pageIndex: 1, rotation: 0 },
+        { sourceId: source.id, pageIndex: 3, rotation: 0 },
+      ],
+      store.sources,
+    );
+    expect(writeFile).toHaveBeenCalledExactlyOnceWith("/out/part.pdf", BUILT_PDF);
+    expect(order()).toEqual([1, 2, 3, 4, 5]);
+    expect(store.filePath).toBe("/docs/report.pdf");
+    expect(store.dirty).toBe(false);
+    expect(store.selectedCount).toBe(2);
+  });
+
+  it("does not mark unsaved edits as saved", async () => {
+    const { store, key } = await openDocument(4);
+    store.clickPage(key(1));
+    store.rotateSelected("right");
+
+    await store.extractSelected("/out/part.pdf");
+
+    expect(store.dirty).toBe(true);
+  });
+
+  it("does nothing without a selection", async () => {
+    const { store } = await openDocument(3);
+
+    await expect(store.extractSelected("/out/part.pdf")).resolves.toBe(false);
+
+    expect(writeFile).not.toHaveBeenCalled();
   });
 });

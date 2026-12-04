@@ -22,7 +22,10 @@ pub fn run() {
         // Registers the functions that the frontend may call with `invoke`.
         // `generate_handler!` takes a list of command functions; a command
         // that is not listed here cannot be called from JavaScript.
-        .invoke_handler(tauri::generate_handler![commands::read_file])
+        .invoke_handler(tauri::generate_handler![
+            commands::read_file,
+            commands::write_file
+        ])
         // `generate_context!()` is a macro (note the `!`): at compile time it
         // reads tauri.conf.json and embeds the config and icons in the binary.
         .run(tauri::generate_context!())

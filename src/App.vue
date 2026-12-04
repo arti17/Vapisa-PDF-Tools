@@ -1,25 +1,52 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import DropZone from "./components/DropZone.vue";
 import PageGrid from "./components/PageGrid.vue";
 import Toolbar from "./components/Toolbar.vue";
+import { useFileActions } from "./composables/fileActions";
 import { useShortcuts } from "./composables/shortcuts";
-import { pickPdfFile } from "./ipc";
+import { onCloseRequested, setWindowTitle } from "./ipc";
 import { useDocumentStore } from "./stores/document";
 
 const { t } = useI18n();
 const store = useDocumentStore();
-useShortcuts();
+const files = useFileActions();
+useShortcuts({ open: files.open, save: files.save, saveAs: files.saveAs });
 
-async function openFromDialog(): Promise<void> {
-  const path = await pickPdfFile(t("dialog.pdfFilter"));
-  if (path) await store.openPdf(path);
-}
+// The window title shows the file name, with "*" while there are unsaved changes.
+watchEffect(() => {
+  const app = t("app.name");
+  const title = store.fileName
+    ? t("app.windowTitle", { file: `${store.fileName}${store.dirty ? "*" : ""}`, app })
+    : app;
+  setWindowTitle(title).catch((error: unknown) => console.error("Failed to set title", error));
+});
+
+// Closing the window with unsaved changes asks first.
+let stopCloseListener: (() => void) | null = null;
+let unmounted = false;
+
+onMounted(async () => {
+  const stop = await onCloseRequested(files.confirmDiscard);
+  if (unmounted) stop();
+  else stopCloseListener = stop;
+});
+
+onBeforeUnmount(() => {
+  unmounted = true;
+  stopCloseListener?.();
+});
 </script>
 
 <template>
   <div class="app">
-    <Toolbar @open="openFromDialog" />
+    <Toolbar
+      @open="files.open()"
+      @save="files.save()"
+      @save-as="files.saveAs()"
+      @extract="files.extract()"
+    />
 
     <div v-if="store.error" class="app__error" role="alert">
       <span>{{ t(store.error.key, { name: store.error.name }) }}</span>
@@ -41,7 +68,7 @@ async function openFromDialog(): Promise<void> {
       <p class="app__empty-hint">{{ t("empty.hint") }}</p>
     </main>
 
-    <DropZone @drop="store.openDropped($event)" />
+    <DropZone @drop="files.openDropped($event)" />
   </div>
 </template>
 

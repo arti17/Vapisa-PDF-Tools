@@ -1,8 +1,12 @@
 import { onBeforeUnmount, onMounted } from "vue";
 import { useDocumentStore } from "../stores/document";
 
-export type ShortcutAction =
+/** Shortcuts that edit the document; these are handled by the store. */
+type EditAction =
   "delete" | "rotateLeft" | "rotateRight" | "undo" | "redo" | "selectAll" | "clearSelection";
+/** Shortcuts that need dialogs; whoever calls useShortcuts supplies the handlers. */
+type FileAction = "open" | "save" | "saveAs";
+export type ShortcutAction = EditAction | FileAction;
 
 type KeyInfo = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
 
@@ -25,8 +29,16 @@ export function shortcutAction(event: KeyInfo, mac: boolean = isMac): ShortcutAc
   // Letters are matched by physical key (`code`), not by `key`: with a
   // non-Latin keyboard layout `key` is a different character, and Ctrl+Z
   // must keep working.
-  if (event.shiftKey) return event.code === "KeyZ" ? "redo" : null;
+  if (event.shiftKey) {
+    if (event.code === "KeyZ") return "redo";
+    if (event.code === "KeyS") return "saveAs";
+    return null;
+  }
   switch (event.code) {
+    case "KeyO":
+      return "open";
+    case "KeyS":
+      return "save";
     case "KeyZ":
       return "undo";
     case "KeyY":
@@ -43,6 +55,9 @@ export function shortcutAction(event: KeyInfo, mac: boolean = isMac): ShortcutAc
 }
 
 const WINDOWS_LABELS: Partial<Record<ShortcutAction, string>> = {
+  open: "Ctrl+O",
+  save: "Ctrl+S",
+  saveAs: "Ctrl+Shift+S",
   delete: "Del",
   rotateLeft: "Ctrl+L",
   rotateRight: "Ctrl+R",
@@ -51,6 +66,9 @@ const WINDOWS_LABELS: Partial<Record<ShortcutAction, string>> = {
 };
 
 const MAC_LABELS: Partial<Record<ShortcutAction, string>> = {
+  open: "⌘O",
+  save: "⌘S",
+  saveAs: "⇧⌘S",
   delete: "⌫",
   rotateLeft: "⌘L",
   rotateRight: "⌘R",
@@ -70,11 +88,12 @@ function isTextInput(target: EventTarget | null): boolean {
   );
 }
 
-/** Wires the keyboard shortcuts to the document store while the component is mounted. */
-export function useShortcuts(): void {
+/** Handles the keyboard shortcuts while the component is mounted. */
+export function useShortcuts(fileActions: Record<FileAction, () => void>): void {
   const store = useDocumentStore();
 
   const run: Record<ShortcutAction, () => void> = {
+    ...fileActions,
     delete: () => store.deleteSelected(),
     rotateLeft: () => store.rotateSelected("left"),
     rotateRight: () => store.rotateSelected("right"),
@@ -89,7 +108,8 @@ export function useShortcuts(): void {
     const action = shortcutAction(event);
     if (!action) return;
     // Also stops the webview's own handling: without this Ctrl+R reloads the
-    // page and Ctrl+A selects the interface text.
+    // page, Ctrl+A selects the interface text and Ctrl+S offers to save the
+    // page as HTML.
     event.preventDefault();
     run[action]();
   }

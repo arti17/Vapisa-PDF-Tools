@@ -30,6 +30,9 @@ describe("shortcutAction on Windows", () => {
     expect(action({ key: "a", code: "KeyA", ctrl: true })).toBe("selectAll");
     expect(action({ key: "l", code: "KeyL", ctrl: true })).toBe("rotateLeft");
     expect(action({ key: "r", code: "KeyR", ctrl: true })).toBe("rotateRight");
+    expect(action({ key: "o", code: "KeyO", ctrl: true })).toBe("open");
+    expect(action({ key: "s", code: "KeyS", ctrl: true })).toBe("save");
+    expect(action({ key: "S", code: "KeyS", ctrl: true, shift: true })).toBe("saveAs");
   });
 
   it("maps the keys without modifiers", () => {
@@ -49,7 +52,7 @@ describe("shortcutAction on Windows", () => {
     expect(action({ key: "z", code: "KeyZ", meta: true })).toBeNull();
     expect(action({ key: "z", code: "KeyZ", ctrl: true, alt: true })).toBeNull();
     expect(action({ key: "R", code: "KeyR", ctrl: true, shift: true })).toBeNull();
-    expect(action({ key: "s", code: "KeyS", ctrl: true })).toBeNull();
+    expect(action({ key: "p", code: "KeyP", ctrl: true })).toBeNull();
     expect(action({ key: "Delete", code: "Delete", ctrl: true })).toBeNull();
     expect(action({ key: "Delete", code: "Delete", shift: true })).toBeNull();
   });
