@@ -1,14 +1,39 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
+import DropZone from "./components/DropZone.vue";
+import PageGrid from "./components/PageGrid.vue";
+import Toolbar from "./components/Toolbar.vue";
+import { pickPdfFile } from "./ipc";
+import { useDocumentStore } from "./stores/document";
 
 const { t } = useI18n();
+const store = useDocumentStore();
+
+async function openFromDialog(): Promise<void> {
+  const path = await pickPdfFile(t("dialog.pdfFilter"));
+  if (path) await store.openPdf(path);
+}
 </script>
 
 <template>
-  <main class="app">
-    <h1 class="app__name">{{ t("app.name") }}</h1>
-    <p class="app__tagline">{{ t("app.tagline") }}</p>
-  </main>
+  <div class="app">
+    <Toolbar @open="openFromDialog" />
+
+    <div v-if="store.error" class="app__error" role="alert">
+      <span>{{ t(store.error.key, { name: store.error.name }) }}</span>
+      <button class="app__error-dismiss" type="button" @click="store.clearError()">
+        {{ t("errors.dismiss") }}
+      </button>
+    </div>
+
+    <PageGrid v-if="store.pages.length > 0" />
+    <main v-else class="app__empty">
+      <h1 class="app__empty-title">{{ t("empty.title") }}</h1>
+      <p class="app__empty-hint">{{ t("empty.hint") }}</p>
+    </main>
+
+    <DropZone @drop="store.openDropped($event)" />
+  </div>
 </template>
 
 <style>
@@ -21,7 +46,7 @@ const { t } = useI18n();
   font-family: "Segoe UI", system-ui, sans-serif;
   font-size: 14px;
   color: #111;
-  background-color: #f5f5f5;
+  background-color: #f0f0f0;
 }
 
 html,
@@ -37,22 +62,45 @@ body,
   height: 100%;
   display: flex;
   flex-direction: column;
+}
+
+.app__error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  color: #7a1010;
+  background: #fde8e8;
+  border-bottom: 1px solid #f3bcbc;
+}
+
+.app__error-dismiss {
+  padding: 2px 10px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.app__empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
 }
 
-.app__name {
+.app__empty-title {
   margin: 0;
-  padding: 8px 20px;
-  border-radius: 8px;
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 600;
-  color: #000;
-  background: var(--brand-gradient);
 }
 
-.app__tagline {
+.app__empty-hint {
   margin: 0;
   color: #555;
 }

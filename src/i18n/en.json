@@ -1,6 +1,28 @@
 {
   "app": {
-    "name": "Vapisa PDF Tools",
-    "tagline": "Page-level PDF editing"
+    "name": "Vapisa PDF Tools"
+  },
+  "toolbar": {
+    "open": "Open",
+    "pageCount": "{count} page | {count} pages",
+    "opening": "Opening {name}..."
+  },
+  "empty": {
+    "title": "Open a PDF to get started",
+    "hint": "Click Open or drop a PDF file into this window"
+  },
+  "drop": {
+    "hint": "Drop a PDF to open it"
+  },
+  "dialog": {
+    "pdfFilter": "PDF documents"
+  },
+  "page": {
+    "label": "Page {number}"
+  },
+  "errors": {
+    "openFailed": "Could not open {name}",
+    "notPdf": "Only PDF files can be opened",
+    "dismiss": "Dismiss"
   }
 }

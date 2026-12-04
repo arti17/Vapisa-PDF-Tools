@@ -1,14 +1,30 @@
 import { mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import App from "./App.vue";
 import { i18n } from "./i18n";
 import en from "./i18n/en.json";
 
+// Neither Tauri nor pdf.js is available in jsdom.
+vi.mock("./ipc", () => ({
+  readFile: vi.fn(),
+  pickPdfFile: vi.fn(),
+  onFileDrop: vi.fn(async () => () => {}),
+}));
+vi.mock("./pdf/render", () => ({
+  THUMB_WIDTH: 160,
+  closePdf: vi.fn(),
+  loadPdf: vi.fn(),
+  releaseSource: vi.fn(),
+  getCachedThumb: vi.fn(),
+  requestThumb: vi.fn(),
+}));
+
 describe("App", () => {
-  it("renders the app name from the i18n messages", () => {
+  it("shows the Open button and the empty state when no document is open", () => {
     const wrapper = mount(App, { global: { plugins: [createPinia(), i18n] } });
 
-    expect(wrapper.find("h1").text()).toBe(en.app.name);
+    expect(wrapper.find("button").text()).toBe(en.toolbar.open);
+    expect(wrapper.find("h1").text()).toBe(en.empty.title);
   });
 });

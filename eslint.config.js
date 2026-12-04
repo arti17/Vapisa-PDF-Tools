@@ -13,6 +13,10 @@ export default tseslint.config(
     // <script setup lang="ts"> blocks are parsed with the TypeScript parser.
     files: ["**/*.vue"],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
+    rules: {
+      // Component file names follow PLAN.md (Toolbar.vue).
+      "vue/multi-word-component-names": "off",
+    },
   },
   {
     languageOptions: { globals: globals.browser },

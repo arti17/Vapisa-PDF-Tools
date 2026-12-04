@@ -1,0 +1,140 @@
+import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
+// `?url` makes Vite emit the worker as a separate file and gives us its URL.
+import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { ThumbCache, type Thumb } from "./cache";
+import { TaskQueue, type TaskHandle } from "./queue";
+import type { PageRef, PageSize, Source } from "./types";
+
+GlobalWorkerOptions.workerSrc = workerUrl;
+
+/** Served by the pdfjs-assets plugin in vite.config.ts. */
+const ASSETS_URL = "/pdfjs/";
+
+/** Thumbnail width in CSS pixels; PageThumb.vue uses the same value for layout. */
+export const THUMB_WIDTH = 160;
+/** Above 2x the extra pixels are not visible at thumbnail size but cost memory. */
+const MAX_PIXEL_RATIO = 2;
+const MAX_PARALLEL_RENDERS = 2;
+
+const queue = new TaskQueue(MAX_PARALLEL_RENDERS);
+const cache = new ThumbCache();
+const inFlight = new Map<string, TaskHandle<Thumb>>();
+/** Sources whose thumbnails must no longer be cached (a render may still be finishing). */
+const released = new WeakSet<Source>();
+
+export interface LoadedPdf {
+  doc: PDFDocumentProxy;
+  pageCount: number;
+  firstPageSize: PageSize;
+}
+
+/** Parses a PDF. Rejects for broken or password-protected files. */
+export async function loadPdf(bytes: ArrayBuffer): Promise<LoadedPdf> {
+  const doc = await getDocument({
+    // pdf.js transfers the buffer to its worker, which empties it on this
+    // side. The original bytes are needed again to build the PDF on save, so
+    // pdf.js gets a copy.
+    data: new Uint8Array(bytes.slice(0)),
+    cMapUrl: `${ASSETS_URL}cmaps/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${ASSETS_URL}standard_fonts/`,
+    wasmUrl: `${ASSETS_URL}wasm/`,
+    iccUrl: `${ASSETS_URL}iccs/`,
+  }).promise;
+
+  try {
+    const firstPage = await doc.getPage(1);
+    const { width, height } = firstPage.getViewport({ scale: 1 });
+    return { doc, pageCount: doc.numPages, firstPageSize: { width, height } };
+  } catch (error) {
+    closePdf(doc);
+    throw error;
+  }
+}
+
+/** Stops the pdf.js worker of a document and frees its memory. */
+export function closePdf(doc: PDFDocumentProxy): void {
+  // In pdf.js 6 a document is closed through the task that loaded it.
+  void doc.loadingTask.destroy();
+}
+
+function sourcePrefix(sourceId: string): string {
+  return `${sourceId}:`;
+}
+
+function thumbKey(page: PageRef): string {
+  return `${sourcePrefix(page.sourceId)}${page.pageIndex}:${page.rotation}`;
+}
+
+export function getCachedThumb(page: PageRef): Thumb | undefined {
+  return cache.get(thumbKey(page));
+}
+
+/**
+ * Returns the thumbnail for a page, rendering it if needed. The promise
+ * resolves to null if the request was cancelled before rendering started or
+ * the source was closed meanwhile.
+ */
+export function requestThumb(source: Source, page: PageRef): TaskHandle<Thumb> {
+  const key = thumbKey(page);
+
+  const cached = cache.get(key);
+  if (cached) return { promise: Promise.resolve(cached), cancel: () => {} };
+
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+
+  const task = queue.add(() => renderThumb(source, page));
+  const handle: TaskHandle<Thumb> = {
+    cancel: task.cancel,
+    promise: task.promise
+      .then((thumb) => {
+        if (thumb) cache.set(key, thumb);
+        return thumb;
+      })
+      .finally(() => inFlight.delete(key)),
+  };
+  inFlight.set(key, handle);
+  return handle;
+}
+
+async function renderThumb(source: Source, pageRef: PageRef): Promise<Thumb | null> {
+  const page = await source.pdfjsDoc.getPage(pageRef.pageIndex + 1);
+  try {
+    // page.rotate is the rotation stored in the PDF itself.
+    const rotation = (page.rotate + pageRef.rotation) % 360;
+    const size = page.getViewport({ scale: 1, rotation });
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    const viewport = page.getViewport({
+      scale: (THUMB_WIDTH * pixelRatio) / size.width,
+      rotation,
+    });
+
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    await page.render({ canvas, viewport }).promise;
+
+    // A compressed image is kept instead of the canvas: hundreds of live
+    // canvases would hold far more memory.
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.85),
+    );
+    // Releases the canvas backing store right away instead of waiting for GC.
+    canvas.width = 0;
+    canvas.height = 0;
+
+    if (!blob) throw new Error("Thumbnail encoding failed");
+    if (released.has(source)) return null;
+    return { url: URL.createObjectURL(blob), width: size.width, height: size.height };
+  } finally {
+    page.cleanup();
+  }
+}
+
+/** Frees everything held for a source that is no longer part of the document. */
+export function releaseSource(source: Source): void {
+  released.add(source);
+  cache.deleteByPrefix(sourcePrefix(source.id));
+  closePdf(source.pdfjsDoc);
+}
