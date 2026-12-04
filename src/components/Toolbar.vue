@@ -1,18 +1,75 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
+import { shortcutLabel, type ShortcutAction } from "../composables/shortcuts";
 import { useDocumentStore } from "../stores/document";
 
 defineEmits<{ open: [] }>();
 
 const { t } = useI18n();
 const store = useDocumentStore();
+
+/** Tooltip text: the action name followed by its key combination. */
+function tooltip(label: string, action: ShortcutAction): string {
+  return t("toolbar.withShortcut", { label, shortcut: shortcutLabel(action) });
+}
 </script>
 
 <template>
   <header class="toolbar">
-    <button class="toolbar__open" type="button" @click="$emit('open')">
+    <button class="toolbar__button toolbar__button--primary" type="button" @click="$emit('open')">
       {{ t("toolbar.open") }}
     </button>
+
+    <div class="toolbar__group">
+      <button
+        class="toolbar__button"
+        type="button"
+        :disabled="!store.canUndo"
+        :title="tooltip(t('toolbar.undo'), 'undo')"
+        @click="store.undo()"
+      >
+        {{ t("toolbar.undo") }}
+      </button>
+      <button
+        class="toolbar__button"
+        type="button"
+        :disabled="!store.canRedo"
+        :title="tooltip(t('toolbar.redo'), 'redo')"
+        @click="store.redo()"
+      >
+        {{ t("toolbar.redo") }}
+      </button>
+    </div>
+
+    <div class="toolbar__group">
+      <button
+        class="toolbar__button"
+        type="button"
+        :disabled="store.selectedCount === 0"
+        :title="tooltip(t('toolbar.rotateLeft'), 'rotateLeft')"
+        @click="store.rotateSelected('left')"
+      >
+        {{ t("toolbar.rotateLeft") }}
+      </button>
+      <button
+        class="toolbar__button"
+        type="button"
+        :disabled="store.selectedCount === 0"
+        :title="tooltip(t('toolbar.rotateRight'), 'rotateRight')"
+        @click="store.rotateSelected('right')"
+      >
+        {{ t("toolbar.rotateRight") }}
+      </button>
+      <button
+        class="toolbar__button"
+        type="button"
+        :disabled="store.selectedCount === 0"
+        :title="tooltip(t('toolbar.delete'), 'delete')"
+        @click="store.deleteSelected()"
+      >
+        {{ t("toolbar.delete") }}
+      </button>
+    </div>
 
     <span v-if="store.openingName" class="toolbar__status">
       {{ t("toolbar.opening", { name: store.openingName }) }}
@@ -21,6 +78,9 @@ const store = useDocumentStore();
       <span class="toolbar__file" :title="store.filePath ?? undefined">{{ store.fileName }}</span>
       <span class="toolbar__status">
         {{ t("toolbar.pageCount", { count: store.pages.length }, store.pages.length) }}
+      </span>
+      <span v-if="store.selectedCount > 0" class="toolbar__status">
+        {{ t("toolbar.selected", { count: store.selectedCount }) }}
       </span>
     </template>
   </header>
@@ -36,24 +96,50 @@ const store = useDocumentStore();
   border-bottom: 1px solid #ddd;
 }
 
-.toolbar__open {
-  padding: 6px 16px;
-  border: none;
+.toolbar__group {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.toolbar__button {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border: 1px solid #ccc;
   border-radius: 6px;
   font: inherit;
-  font-weight: 600;
-  color: #000;
-  background: var(--brand-gradient);
+  white-space: nowrap;
+  color: #111;
+  background: #fff;
   cursor: pointer;
 }
 
-.toolbar__open:hover {
-  filter: brightness(0.95);
+.toolbar__button:hover:not(:disabled) {
+  background: #f0f0f0;
 }
 
-.toolbar__open:focus-visible {
+.toolbar__button:disabled {
+  color: #999;
+  border-color: #e2e2e2;
+  cursor: default;
+}
+
+.toolbar__button:focus-visible {
   outline: 2px solid #000;
   outline-offset: 2px;
+}
+
+.toolbar__button--primary {
+  padding: 7px 16px;
+  border: none;
+  font-weight: 600;
+  color: #000;
+  background: var(--brand-gradient);
+}
+
+.toolbar__button--primary:hover:not(:disabled) {
+  background: var(--brand-gradient);
+  filter: brightness(0.95);
 }
 
 .toolbar__file {

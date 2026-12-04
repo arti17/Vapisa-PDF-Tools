@@ -12,7 +12,10 @@ const props = defineProps<{
   page: PageRef;
   /** 1-based position in the document. */
   number: number;
+  selected: boolean;
 }>();
+
+const emit = defineEmits<{ select: [event: MouseEvent] }>();
 
 const { t } = useI18n();
 const tracker = inject(visibilityKey);
@@ -68,7 +71,7 @@ onBeforeUnmount(() => {
   cancel();
 });
 
-// The same component instance can be given another page or rotation.
+// The page was rotated, or this component instance was given another page.
 watch(
   () => [props.page.sourceId, props.page.pageIndex, props.page.rotation],
   () => {
@@ -80,15 +83,18 @@ watch(
 </script>
 
 <template>
-  <figure ref="element" class="thumb" :style="{ width: `${THUMB_WIDTH}px` }">
-    <div class="thumb__frame" :style="{ aspectRatio }">
-      <img
-        v-if="thumb"
-        class="thumb__image"
-        :src="thumb.url"
-        :alt="t('page.label', { number })"
-        draggable="false"
-      />
+  <!-- .stop: a click that reaches the grid behind the thumbnails clears the selection. -->
+  <figure
+    ref="element"
+    class="thumb"
+    :class="{ 'thumb--selected': selected }"
+    role="option"
+    :aria-selected="selected"
+    :aria-label="t('page.label', { number })"
+    @click.stop="emit('select', $event)"
+  >
+    <div class="thumb__frame" :style="{ width: `${THUMB_WIDTH}px`, aspectRatio }">
+      <img v-if="thumb" class="thumb__image" :src="thumb.url" alt="" draggable="false" />
     </div>
     <figcaption class="thumb__number">{{ number }}</figcaption>
   </figure>
@@ -97,14 +103,16 @@ watch(
 <style scoped>
 .thumb {
   margin: 0;
+  padding: 8px 8px 6px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  border-radius: 8px;
+  cursor: default;
 }
 
 .thumb__frame {
-  width: 100%;
   background: #fff;
   border: 1px solid #d0d0d0;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
@@ -115,11 +123,29 @@ watch(
   display: block;
   width: 100%;
   height: 100%;
-  user-select: none;
 }
 
 .thumb__number {
+  min-width: 20px;
+  padding: 1px 8px;
+  border-radius: 10px;
   font-size: 12px;
+  text-align: center;
   color: #555;
+}
+
+.thumb--selected {
+  background: rgba(49, 254, 211, 0.22);
+}
+
+.thumb--selected .thumb__frame {
+  border-color: #0fbf9c;
+  outline: 3px solid var(--brand-from);
+}
+
+.thumb--selected .thumb__number {
+  font-weight: 600;
+  color: #000;
+  background: var(--brand-gradient);
 }
 </style>

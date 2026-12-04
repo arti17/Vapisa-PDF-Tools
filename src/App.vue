@@ -3,11 +3,13 @@ import { useI18n } from "vue-i18n";
 import DropZone from "./components/DropZone.vue";
 import PageGrid from "./components/PageGrid.vue";
 import Toolbar from "./components/Toolbar.vue";
+import { useShortcuts } from "./composables/shortcuts";
 import { pickPdfFile } from "./ipc";
 import { useDocumentStore } from "./stores/document";
 
 const { t } = useI18n();
 const store = useDocumentStore();
+useShortcuts();
 
 async function openFromDialog(): Promise<void> {
   const path = await pickPdfFile(t("dialog.pdfFilter"));
@@ -27,6 +29,13 @@ async function openFromDialog(): Promise<void> {
     </div>
 
     <PageGrid v-if="store.pages.length > 0" />
+    <main v-else-if="store.hasDocument" class="app__empty">
+      <h1 class="app__empty-title">{{ t("empty.noPages") }}</h1>
+      <p class="app__empty-hint">{{ t("empty.noPagesHint") }}</p>
+      <button class="app__empty-undo" type="button" @click="store.undo()">
+        {{ t("toolbar.undo") }}
+      </button>
+    </main>
     <main v-else class="app__empty">
       <h1 class="app__empty-title">{{ t("empty.title") }}</h1>
       <p class="app__empty-hint">{{ t("empty.hint") }}</p>
@@ -103,5 +112,16 @@ body,
 .app__empty-hint {
   margin: 0;
   color: #555;
+}
+
+.app__empty-undo {
+  margin-top: 8px;
+  padding: 6px 16px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  font: inherit;
+  color: #111;
+  background: #fff;
+  cursor: pointer;
 }
 </style>

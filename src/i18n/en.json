@@ -4,12 +4,21 @@
   },
   "toolbar": {
     "open": "Open",
+    "undo": "Undo",
+    "redo": "Redo",
+    "rotateLeft": "Rotate left",
+    "rotateRight": "Rotate right",
+    "delete": "Delete",
+    "withShortcut": "{label} ({shortcut})",
     "pageCount": "{count} page | {count} pages",
+    "selected": "{count} selected",
     "opening": "Opening {name}..."
   },
   "empty": {
     "title": "Open a PDF to get started",
-    "hint": "Click Open or drop a PDF file into this window"
+    "hint": "Click Open or drop a PDF file into this window",
+    "noPages": "No pages left",
+    "noPagesHint": "Undo to bring the deleted pages back"
   },
   "drop": {
     "hint": "Drop a PDF to open it"

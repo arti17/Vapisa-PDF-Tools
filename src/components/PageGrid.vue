@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, provide, ref } from "vue";
+import { isMac } from "../composables/shortcuts";
+import { pageKey, type PageRef } from "../pdf/types";
 import { useDocumentStore } from "../stores/document";
 import PageThumb from "./PageThumb.vue";
 import { visibilityKey } from "./visibility";
 
 const store = useDocumentStore();
 const scroller = ref<HTMLElement>();
+
+function selectPage(page: PageRef, event: MouseEvent): void {
+  store.clickPage(pageKey(page), {
+    toggle: isMac ? event.metaKey : event.ctrlKey,
+    range: event.shiftKey,
+  });
+}
 
 // Thumbnails register here; see visibility.ts.
 const callbacks = new Map<Element, (visible: boolean) => void>();
@@ -39,14 +48,17 @@ onBeforeUnmount(() => observer?.disconnect());
 </script>
 
 <template>
-  <div ref="scroller" class="grid-scroller">
-    <div class="grid">
-      <template v-for="(page, index) in store.pages" :key="`${page.sourceId}:${page.pageIndex}`">
+  <!-- A click on the empty space between thumbnails clears the selection. -->
+  <div ref="scroller" class="grid-scroller" @click="store.clearSelection()">
+    <div class="grid" role="listbox" aria-multiselectable="true">
+      <template v-for="(page, index) in store.pages" :key="pageKey(page)">
         <PageThumb
           v-if="store.sources.get(page.sourceId)"
           :source="store.sources.get(page.sourceId)!"
           :page="page"
           :number="index + 1"
+          :selected="store.isSelected(pageKey(page))"
+          @select="selectPage(page, $event)"
         />
       </template>
     </div>
@@ -58,13 +70,16 @@ onBeforeUnmount(() => observer?.disconnect());
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* Shift+click must select pages, not text. */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 24px 12px;
-  padding: 24px;
+  gap: 12px 4px;
+  padding: 16px;
   justify-items: center;
   align-items: end;
 }

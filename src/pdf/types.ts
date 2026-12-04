@@ -10,6 +10,14 @@ export interface PageRef {
   rotation: Rotation;
 }
 
+/**
+ * Identifies a page within the document, whatever its position or rotation.
+ * Unique as long as the same source page is not in the document twice.
+ */
+export function pageKey(page: PageRef): string {
+  return `${page.sourceId}:${page.pageIndex}`;
+}
+
 export interface PageSize {
   width: number;
   height: number;
