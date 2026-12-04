@@ -2,12 +2,13 @@ import { defineStore } from "pinia";
 import { computed, markRaw, ref, shallowRef } from "vue";
 import { readFile, writeFile } from "../ipc";
 import { buildPdf, ProtectedPdfError } from "../pdf/build";
+import { imageKindOf, imageToPdf } from "../pdf/images";
 import { closePdf, loadPdf, releaseSource } from "../pdf/render";
 import { pageKey, type PageRef, type Rotation, type Source } from "../pdf/types";
 
 /** An error to show to the user: an i18n key plus its parameters. */
 export interface DocumentError {
-  key: "errors.openFailed" | "errors.notPdf" | "errors.saveFailed" | "errors.saveProtected";
+  key: "errors.openFailed" | "errors.addFailed" | "errors.saveFailed" | "errors.saveProtected";
   name?: string;
 }
 
@@ -18,6 +19,9 @@ export interface ClickModifiers {
   /** Shift+click: select everything between the anchor and this page. */
   range?: boolean;
 }
+
+// Orders file names the way Explorer does: "scan2" before "scan10".
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 /** How many edits can be undone. */
 export const HISTORY_LIMIT = 100;
@@ -67,7 +71,8 @@ export const useDocumentStore = defineStore("document", () => {
   const anchorKey = ref<string | null>(null);
 
   const fileName = computed(() => (filePath.value ? baseName(filePath.value) : null));
-  const hasDocument = computed(() => filePath.value !== null);
+  // A document built with "Add files" from nothing has sources but no file yet.
+  const hasDocument = computed(() => filePath.value !== null || sources.value.size > 0);
   // Undo and redo put the very same array objects back, so comparing by
   // identity is enough: undoing every edit makes the document clean again.
   const dirty = computed(() => pages.value !== savedPages.value);
@@ -136,11 +141,79 @@ export const useDocumentStore = defineStore("document", () => {
     }
   }
 
-  /** Opens the first PDF among dropped files; other files are ignored. */
-  async function openDropped(paths: string[]): Promise<void> {
-    const pdfPath = paths.find(isPdfPath);
-    if (pdfPath) await openPdf(pdfPath);
-    else if (paths.length > 0) error.value = { key: "errors.notPdf" };
+  /** Reads one file as a source. Images are wrapped in a one-page PDF first. */
+  async function loadSource(path: string): Promise<Source> {
+    const imageKind = imageKindOf(path);
+    if (!imageKind && !isPdfPath(path)) throw new Error("Unsupported file type");
+
+    const fileBytes = await readFile(path);
+    const bytes = imageKind ? await imageToPdf(fileBytes, imageKind) : fileBytes;
+    const { doc, pageCount, firstPageSize } = await loadPdf(bytes);
+    return markRaw({
+      id: crypto.randomUUID(),
+      path,
+      bytes,
+      pdfjsDoc: doc,
+      kind: imageKind ? "image" : "pdf",
+      pageCount,
+      firstPageSize,
+    });
+  }
+
+  /**
+   * Adds PDFs and images to the document, in file-name order: after the last
+   * selected page, or at the end when nothing is selected. With no document
+   * open this starts a new, unnamed one. Files that cannot be added are
+   * reported and skipped; the rest are still added.
+   */
+  async function addFiles(paths: string[]): Promise<void> {
+    if (paths.length === 0) return;
+    const openId = lastOpenId;
+    error.value = null;
+
+    const added: Source[] = [];
+    const failed: string[] = [];
+    const sorted = [...paths].sort((a, b) => byName.compare(baseName(a), baseName(b)));
+    try {
+      for (const path of sorted) {
+        openingName.value = baseName(path);
+        try {
+          added.push(await loadSource(path));
+        } catch (cause) {
+          console.error(`Failed to add ${path}`, cause);
+          failed.push(baseName(path));
+        }
+      }
+    } finally {
+      openingName.value = null;
+    }
+
+    // Another document was opened while the files were loading.
+    if (openId !== lastOpenId) {
+      for (const source of added) releaseSource(source);
+      return;
+    }
+    if (failed.length > 0) error.value = { key: "errors.addFailed", name: failed.join(", ") };
+    if (added.length === 0) return;
+
+    const newPages: PageRef[] = added.flatMap((source) =>
+      Array.from({ length: source.pageCount }, (_, pageIndex) => ({
+        sourceId: source.id,
+        pageIndex,
+        rotation: 0 as const,
+      })),
+    );
+    const lastSelected = pages.value.findLastIndex((page) => isSelected(pageKey(page)));
+    const insertAt = lastSelected === -1 ? pages.value.length : lastSelected + 1;
+
+    sources.value = new Map([
+      ...sources.value,
+      ...added.map((source) => [source.id, source] as const),
+    ]);
+    commit([...pages.value.slice(0, insertAt), ...newPages, ...pages.value.slice(insertAt)]);
+    // The added pages become the selection, so they are easy to spot and move.
+    selectedKeys.value = new Set(newPages.map(pageKey));
+    anchorKey.value = pageKey(newPages[0]);
   }
 
   function clearError(): void {
@@ -261,6 +334,38 @@ export const useDocumentStore = defineStore("document", () => {
     clearSelection();
   }
 
+  /**
+   * Applies a drag: the page `key` was dropped at position `newIndex` of the
+   * list. If that page is part of a multi-page selection, the whole selection
+   * moves there as one block, keeping its internal order.
+   */
+  function movePage(key: string, newIndex: number): void {
+    const current = pages.value;
+    const oldIndex = current.findIndex((page) => pageKey(page) === key);
+    if (oldIndex === -1 || newIndex < 0 || newIndex >= current.length) return;
+
+    // The list as the drag left it: only the dragged page has moved.
+    const moved = [...current];
+    moved.splice(newIndex, 0, ...moved.splice(oldIndex, 1));
+
+    let next = moved;
+    if (isSelected(key) && selectedKeys.value.size > 1) {
+      // Put the block where the dragged page landed among the other pages.
+      const others = moved.filter((page) => !isSelected(pageKey(page)));
+      const othersBefore = moved
+        .slice(0, newIndex)
+        .filter((page) => !isSelected(pageKey(page))).length;
+      next = [
+        ...others.slice(0, othersBefore),
+        ...current.filter((page) => isSelected(pageKey(page))),
+        ...others.slice(othersBefore),
+      ];
+    }
+
+    if (next.every((page, index) => page === current[index])) return;
+    commit(next);
+  }
+
   /** Rotates the selected pages a quarter turn; the selection stays. */
   function rotateSelected(direction: "left" | "right"): void {
     if (selectedKeys.value.size === 0) return;
@@ -303,7 +408,7 @@ export const useDocumentStore = defineStore("document", () => {
     savingName,
     error,
     openPdf,
-    openDropped,
+    addFiles,
     clearError,
     canSave,
     canSaveAs,
@@ -321,6 +426,7 @@ export const useDocumentStore = defineStore("document", () => {
     canUndo,
     canRedo,
     deleteSelected,
+    movePage,
     rotateSelected,
     undo,
     redo,

@@ -3,7 +3,7 @@ import { useI18n } from "vue-i18n";
 import { shortcutLabel, type ShortcutAction } from "../composables/shortcuts";
 import { useDocumentStore } from "../stores/document";
 
-defineEmits<{ open: []; save: []; saveAs: []; extract: [] }>();
+defineEmits<{ open: []; addFiles: []; save: []; saveAs: []; extract: [] }>();
 
 const { t } = useI18n();
 const store = useDocumentStore();
@@ -24,6 +24,14 @@ function tooltip(label: string, action: ShortcutAction): string {
         @click="$emit('open')"
       >
         {{ t("toolbar.open") }}
+      </button>
+      <button
+        class="toolbar__button"
+        type="button"
+        :title="t('toolbar.addFilesHint')"
+        @click="$emit('addFiles')"
+      >
+        {{ t("toolbar.addFiles") }}
       </button>
       <button
         class="toolbar__button"
@@ -125,7 +133,7 @@ function tooltip(label: string, action: ShortcutAction): string {
 <style scoped>
 .toolbar {
   display: flex;
-  /* Nine buttons do not fit in the narrowest window; they wrap to a second row. */
+  /* The buttons do not fit in the narrowest window; they wrap to a second row. */
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;

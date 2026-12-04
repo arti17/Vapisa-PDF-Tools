@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, provide, ref } from "vue";
+import Draggable from "vuedraggable";
 import { isMac } from "../composables/shortcuts";
 import { pageKey, type PageRef } from "../pdf/types";
 import { useDocumentStore } from "../stores/document";
@@ -15,6 +16,31 @@ function selectPage(page: PageRef, event: MouseEvent): void {
     range: event.shiftKey,
   });
 }
+
+// --- Reordering by drag ---
+
+/** True while a page that is part of a multi-page selection is being dragged. */
+const draggingGroup = ref(false);
+
+function onDragStart(event: { oldIndex?: number }): void {
+  const page = event.oldIndex === undefined ? undefined : store.pages[event.oldIndex];
+  if (!page) return;
+  // Dragging a page that is not selected selects it, as in Explorer.
+  if (!store.isSelected(pageKey(page))) store.clickPage(pageKey(page));
+  draggingGroup.value = store.selectedCount > 1;
+}
+
+function onDragEnd(): void {
+  draggingGroup.value = false;
+}
+
+// vuedraggable reports a finished drag as "page X is now at index N". The
+// store decides what that means (a lone page, or the whole selection).
+function onChange(event: { moved?: { element: PageRef; newIndex: number } }): void {
+  if (event.moved) store.movePage(pageKey(event.moved.element), event.moved.newIndex);
+}
+
+// --- Lazy thumbnails ---
 
 // Thumbnails register here; see visibility.ts.
 const callbacks = new Map<Element, (visible: boolean) => void>();
@@ -50,18 +76,41 @@ onBeforeUnmount(() => observer?.disconnect());
 <template>
   <!-- A click on the empty space between thumbnails clears the selection. -->
   <div ref="scroller" class="grid-scroller" @click="store.clearSelection()">
-    <div class="grid" role="listbox" aria-multiselectable="true">
-      <template v-for="(page, index) in store.pages" :key="pageKey(page)">
+    <!--
+      model-value without v-model: the list is never changed by the component,
+      only by the store in onChange.
+      force-fallback: drag with mouse events instead of HTML5 drag and drop,
+      which Tauri's own file-drop handling blocks inside the window on Windows.
+    -->
+    <Draggable
+      class="grid"
+      :class="{ 'grid--dragging-group': draggingGroup }"
+      role="listbox"
+      aria-multiselectable="true"
+      :model-value="store.pages"
+      :item-key="pageKey"
+      :animation="150"
+      :force-fallback="true"
+      :fallback-on-body="true"
+      :fallback-tolerance="4"
+      :scroll-sensitivity="80"
+      ghost-class="thumb--placeholder"
+      drag-class="thumb--dragged"
+      @start="onDragStart"
+      @end="onDragEnd"
+      @change="onChange"
+    >
+      <template #item="{ element, index }: { element: PageRef; index: number }">
         <PageThumb
-          v-if="store.sources.get(page.sourceId)"
-          :source="store.sources.get(page.sourceId)!"
-          :page="page"
+          :source="store.sources.get(element.sourceId)!"
+          :page="element"
           :number="index + 1"
-          :selected="store.isSelected(pageKey(page))"
-          @select="selectPage(page, $event)"
+          :selected="store.isSelected(pageKey(element))"
+          :group-size="store.isSelected(pageKey(element)) ? store.selectedCount : 1"
+          @select="selectPage(element, $event)"
         />
       </template>
-    </div>
+    </Draggable>
   </div>
 </template>
 
@@ -82,5 +131,10 @@ onBeforeUnmount(() => observer?.disconnect());
   padding: 16px;
   justify-items: center;
   align-items: end;
+}
+
+/* The rest of a dragged selection stays in place, dimmed, until the drop. */
+.grid--dragging-group :deep(.thumb--selected:not(.thumb--placeholder)) {
+  opacity: 0.35;
 }
 </style>

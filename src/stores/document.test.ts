@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readFile, writeFile } from "../ipc";
 import { buildPdf, ProtectedPdfError } from "../pdf/build";
+import { imageToPdf } from "../pdf/images";
 import { closePdf, loadPdf, releaseSource, type LoadedPdf } from "../pdf/render";
 import { pageKey } from "../pdf/types";
 import { baseName, HISTORY_LIMIT, isPdfPath, siblingPath, useDocumentStore } from "./document";
@@ -13,11 +14,19 @@ vi.mock("../pdf/build", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pdf/build")>()),
   buildPdf: vi.fn(),
 }));
+// Image conversion is replaced; recognizing images by extension stays real.
+vi.mock("../pdf/images", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../pdf/images")>()),
+  imageToPdf: vi.fn(),
+}));
 vi.mock("../pdf/render", () => ({
   closePdf: vi.fn(),
   loadPdf: vi.fn(),
   releaseSource: vi.fn(),
 }));
+
+/** What the mocked imageToPdf returns: stands for the one-page PDF made from an image. */
+const IMAGE_PDF = new ArrayBuffer(16);
 
 /** What the mocked buildPdf returns. */
 const BUILT_PDF = new Uint8Array([37, 80, 68, 70]);
@@ -33,11 +42,15 @@ function fakePdf(pageCount: number): LoadedPdf {
 beforeEach(() => {
   setActivePinia(createPinia());
   vi.mocked(readFile).mockReset().mockResolvedValue(new ArrayBuffer(8));
-  vi.mocked(loadPdf).mockReset();
+  // One page unless a test says otherwise.
+  vi.mocked(loadPdf)
+    .mockReset()
+    .mockImplementation(async () => fakePdf(1));
   vi.mocked(releaseSource).mockReset();
   vi.mocked(closePdf).mockReset();
   vi.mocked(writeFile).mockReset().mockResolvedValue();
   vi.mocked(buildPdf).mockReset().mockResolvedValue(BUILT_PDF);
+  vi.mocked(imageToPdf).mockReset().mockResolvedValue(IMAGE_PDF);
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -143,28 +156,6 @@ describe("document store", () => {
     expect(store.fileName).toBe("fast.pdf");
     expect(store.pages).toHaveLength(4);
     expect(closePdf).toHaveBeenCalledExactlyOnceWith(slowPdf.doc);
-  });
-
-  it("opens the first PDF among dropped files", async () => {
-    vi.mocked(loadPdf).mockResolvedValue(fakePdf(1));
-    const store = useDocumentStore();
-
-    await store.openDropped(["/docs/photo.png", "/docs/a.pdf", "/docs/b.pdf"]);
-
-    expect(readFile).toHaveBeenCalledExactlyOnceWith("/docs/a.pdf");
-    expect(store.fileName).toBe("a.pdf");
-  });
-
-  it("reports an error when no dropped file is a PDF, and can clear it", async () => {
-    const store = useDocumentStore();
-
-    await store.openDropped(["/docs/photo.png"]);
-
-    expect(readFile).not.toHaveBeenCalled();
-    expect(store.error).toEqual({ key: "errors.notPdf" });
-
-    store.clearError();
-    expect(store.error).toBeNull();
   });
 });
 
@@ -649,5 +640,296 @@ describe("extract", () => {
     await expect(store.extractSelected("/out/part.pdf")).resolves.toBe(false);
 
     expect(writeFile).not.toHaveBeenCalled();
+  });
+});
+
+/** Describes the pages as "file name:page number", e.g. "b.pdf:2", in document order. */
+function describePages(store: ReturnType<typeof useDocumentStore>): string[] {
+  return store.pages.map(
+    (page) => `${baseName(store.sources.get(page.sourceId)!.path)}:${page.pageIndex + 1}`,
+  );
+}
+
+/** Makes loadPdf report a page count that depends on which file was read last. */
+function pageCountsByFile(counts: Record<string, number>): void {
+  let lastRead = "";
+  vi.mocked(readFile).mockImplementation(async (path) => {
+    lastRead = baseName(path);
+    return new ArrayBuffer(8);
+  });
+  vi.mocked(loadPdf).mockImplementation(async () => fakePdf(counts[lastRead] ?? 1));
+}
+
+describe("add files", () => {
+  it("appends the pages of a PDF at the end when nothing is selected", async () => {
+    pageCountsByFile({ "report.pdf": 3, "extra.pdf": 2 });
+    const store = useDocumentStore();
+    await store.openPdf("/docs/report.pdf");
+
+    await store.addFiles(["/docs/extra.pdf"]);
+
+    expect(describePages(store)).toEqual([
+      "report.pdf:1",
+      "report.pdf:2",
+      "report.pdf:3",
+      "extra.pdf:1",
+      "extra.pdf:2",
+    ]);
+    expect(store.sources.size).toBe(2);
+    expect(store.filePath).toBe("/docs/report.pdf");
+    expect(store.dirty).toBe(true);
+  });
+
+  it("inserts after the last selected page and selects what was added", async () => {
+    pageCountsByFile({ "report.pdf": 4, "extra.pdf": 2 });
+    const store = useDocumentStore();
+    await store.openPdf("/docs/report.pdf");
+    store.clickPage(pageKey(store.pages[2]));
+    store.clickPage(pageKey(store.pages[0]), { toggle: true });
+
+    await store.addFiles(["/docs/extra.pdf"]);
+
+    expect(describePages(store)).toEqual([
+      "report.pdf:1",
+      "report.pdf:2",
+      "report.pdf:3",
+      "extra.pdf:1",
+      "extra.pdf:2",
+      "report.pdf:4",
+    ]);
+    expect(store.selectedPages.map((page) => page.pageIndex)).toEqual([0, 1]);
+    expect(store.selectedCount).toBe(2);
+  });
+
+  it("adds several files in file-name order, with numbers compared as numbers", async () => {
+    const store = useDocumentStore();
+    await store.openPdf("/docs/report.pdf");
+
+    await store.addFiles(["/in/scan10.pdf", "/in/Scan2.pdf", "/other/scan1.pdf"]);
+
+    expect(describePages(store)).toEqual([
+      "report.pdf:1",
+      "scan1.pdf:1",
+      "Scan2.pdf:1",
+      "scan10.pdf:1",
+    ]);
+  });
+
+  it("converts images to one-page PDFs and keeps those bytes as the source", async () => {
+    const store = useDocumentStore();
+    await store.openPdf("/docs/report.pdf");
+    const photoBytes = new ArrayBuffer(32);
+    vi.mocked(readFile).mockResolvedValue(photoBytes);
+
+    await store.addFiles(["/in/photo.JPG", "/in/scan.png"]);
+
+    expect(imageToPdf).toHaveBeenNthCalledWith(1, photoBytes, "jpeg");
+    expect(imageToPdf).toHaveBeenNthCalledWith(2, photoBytes, "png");
+    expect(loadPdf).toHaveBeenLastCalledWith(IMAGE_PDF);
+    const [, photo, scan] = store.sources.values();
+    expect(photo).toMatchObject({ kind: "image", path: "/in/photo.JPG", bytes: IMAGE_PDF });
+    expect(scan).toMatchObject({ kind: "image", path: "/in/scan.png" });
+    expect(describePages(store)).toEqual(["report.pdf:1", "photo.JPG:1", "scan.png:1"]);
+  });
+
+  it("starts a new unnamed document when nothing is open", async () => {
+    const store = useDocumentStore();
+    expect(store.hasDocument).toBe(false);
+
+    await store.addFiles(["/in/b.png", "/in/a.png"]);
+
+    expect(describePages(store)).toEqual(["a.png:1", "b.png:1"]);
+    expect(store.hasDocument).toBe(true);
+    expect(store.filePath).toBeNull();
+    expect(store.fileName).toBeNull();
+    expect(store.dirty).toBe(true);
+    expect(store.canSaveAs).toBe(true);
+    // There is no file to save over yet.
+    await expect(store.save()).resolves.toBe(false);
+  });
+
+  it("skips files it cannot add, reports them and adds the rest", async () => {
+    pageCountsByFile({ "report.pdf": 1, "good.pdf": 1 });
+    vi.mocked(imageToPdf).mockRejectedValue(new Error("not a PNG"));
+    const store = useDocumentStore();
+    await store.openPdf("/docs/report.pdf");
+
+    await store.addFiles(["/in/photo.heic", "/in/good.pdf", "/in/broken.png"]);
+
+    expect(describePages(store)).toEqual(["report.pdf:1", "good.pdf:1"]);
+    expect(store.error).toEqual({ key: "errors.addFailed", name: "broken.png, photo.heic" });
+    // The unsupported file was not even read.
+    expect(readFile).not.toHaveBeenCalledWith("/in/photo.heic");
+  });
+
+  it("changes nothing when no file could be added", async () => {
+    const { store } = await openDocument(2);
+
+    await store.addFiles(["/in/notes.txt"]);
+    await store.addFiles([]);
+
+    expect(store.pages).toHaveLength(2);
+    expect(store.canUndo).toBe(false);
+    expect(store.dirty).toBe(false);
+    expect(store.error).toEqual({ key: "errors.addFailed", name: "notes.txt" });
+  });
+
+  it("is one undo step, and redo brings the pages back", async () => {
+    pageCountsByFile({ "report.pdf": 2, "extra.pdf": 3 });
+    const store = useDocumentStore();
+    await store.openPdf("/docs/report.pdf");
+    await store.addFiles(["/docs/extra.pdf"]);
+
+    store.undo();
+    expect(describePages(store)).toEqual(["report.pdf:1", "report.pdf:2"]);
+    expect(store.selectedCount).toBe(0);
+    expect(store.dirty).toBe(false);
+
+    store.redo();
+    expect(store.pages).toHaveLength(5);
+  });
+
+  it("gives pages of the same file added twice different keys", async () => {
+    const store = useDocumentStore();
+    await store.openPdf("/docs/report.pdf");
+
+    await store.addFiles(["/docs/report.pdf"]);
+
+    expect(new Set(store.pages.map(pageKey)).size).toBe(2);
+  });
+
+  it("drops the loaded files if another document was opened meanwhile", async () => {
+    let finishRead!: (bytes: ArrayBuffer) => void;
+    const store = useDocumentStore();
+    vi.mocked(loadPdf).mockResolvedValue(fakePdf(1));
+    await store.openPdf("/docs/first.pdf");
+    vi.mocked(readFile).mockReturnValueOnce(new Promise((resolve) => (finishRead = resolve)));
+
+    const adding = store.addFiles(["/in/slow.pdf"]);
+    await store.openPdf("/docs/second.pdf");
+    finishRead(new ArrayBuffer(8));
+    await adding;
+
+    expect(describePages(store)).toEqual(["second.pdf:1"]);
+    expect(store.sources.size).toBe(1);
+    expect(store.canUndo).toBe(false);
+    // first.pdf was released by the open, slow.pdf by the abandoned add.
+    expect(releaseSource).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("move pages", () => {
+  /** Simulates dragging original page `page` so that it lands at 1-based position `position`. */
+  async function setupMove(pageCount: number) {
+    const document = await openDocument(pageCount);
+    return {
+      ...document,
+      drag: (page: number, position: number) =>
+        document.store.movePage(document.key(page), position - 1),
+    };
+  }
+
+  it("moves a single page forward and backward", async () => {
+    const { drag, order } = await setupMove(5);
+
+    drag(2, 4);
+    expect(order()).toEqual([1, 3, 4, 2, 5]);
+
+    drag(5, 1);
+    expect(order()).toEqual([5, 1, 3, 4, 2]);
+  });
+
+  it("moves only the dragged page when it is the only one selected", async () => {
+    const { store, key, drag, order } = await setupMove(4);
+    store.clickPage(key(3));
+
+    drag(3, 1);
+
+    expect(order()).toEqual([3, 1, 2, 4]);
+  });
+
+  it("moves the whole selection as a block, in its original order", async () => {
+    const { store, key, drag, order, selected } = await setupMove(8);
+    store.clickPage(key(2));
+    store.clickPage(key(5), { toggle: true });
+    store.clickPage(key(7), { toggle: true });
+
+    // Page 5 is dropped between 3 and 4.
+    drag(5, 4);
+
+    expect(order()).toEqual([1, 3, 2, 5, 7, 4, 6, 8]);
+    expect(selected()).toEqual([2, 5, 7]);
+  });
+
+  it("can move a selection to the start and to the end", async () => {
+    const { store, key, drag, order } = await setupMove(6);
+    store.clickPage(key(3));
+    store.clickPage(key(4), { toggle: true });
+
+    drag(4, 1);
+    expect(order()).toEqual([3, 4, 1, 2, 5, 6]);
+
+    drag(3, 6);
+    expect(order()).toEqual([1, 2, 5, 6, 3, 4]);
+  });
+
+  it("gathers scattered selected pages around the dragged one", async () => {
+    const { store, key, drag, order } = await setupMove(6);
+    store.clickPage(key(1));
+    store.clickPage(key(6), { toggle: true });
+
+    // Page 6 is dropped right after page 3.
+    drag(6, 4);
+
+    expect(order()).toEqual([2, 3, 1, 6, 4, 5]);
+  });
+
+  it("is one undo step and makes the document dirty", async () => {
+    const { store, key, drag, order } = await setupMove(5);
+    store.clickPage(key(1));
+    store.clickPage(key(2), { toggle: true });
+
+    drag(1, 5);
+    expect(order()).toEqual([3, 4, 5, 1, 2]);
+    expect(store.dirty).toBe(true);
+
+    store.undo();
+    expect(order()).toEqual([1, 2, 3, 4, 5]);
+    expect(store.canUndo).toBe(false);
+  });
+
+  it("does nothing when the order does not change", async () => {
+    const { store, key, drag, order } = await setupMove(5);
+    store.clickPage(key(2));
+    store.clickPage(key(3), { toggle: true });
+
+    // Dropped back in place, and a block dragged within itself.
+    drag(1, 1);
+    drag(2, 3);
+
+    expect(order()).toEqual([1, 2, 3, 4, 5]);
+    expect(store.canUndo).toBe(false);
+    expect(store.dirty).toBe(false);
+  });
+
+  it("ignores unknown pages and positions outside the document", async () => {
+    const { store, drag, order } = await setupMove(3);
+
+    store.movePage("unknown:0", 1);
+    drag(1, 0);
+    drag(1, 4);
+
+    expect(order()).toEqual([1, 2, 3]);
+    expect(store.canUndo).toBe(false);
+  });
+
+  it("keeps rotation with the page", async () => {
+    const { store, key, drag, rotations } = await setupMove(3);
+    store.clickPage(key(1));
+    store.rotateSelected("right");
+
+    drag(1, 3);
+
+    expect(rotations()).toEqual([0, 0, 90]);
   });
 });

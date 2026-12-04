@@ -13,9 +13,17 @@ const props = defineProps<{
   /** 1-based position in the document. */
   number: number;
   selected: boolean;
+  /** How many pages move when this one is dragged: the selection size, or 1. */
+  groupSize: number;
 }>();
 
 const emit = defineEmits<{ select: [event: MouseEvent] }>();
+
+// Template note: <figure> must stay the only root node, with no comment next
+// to it. vuedraggable finds the dragged page through the component's root
+// element, and a sibling comment turns the root into a fragment.
+// Its click handler uses .stop because a click that reaches the grid behind
+// the thumbnails clears the selection.
 
 const { t } = useI18n();
 const tracker = inject(visibilityKey);
@@ -83,7 +91,6 @@ watch(
 </script>
 
 <template>
-  <!-- .stop: a click that reaches the grid behind the thumbnails clears the selection. -->
   <figure
     ref="element"
     class="thumb"
@@ -95,6 +102,10 @@ watch(
   >
     <div class="thumb__frame" :style="{ width: `${THUMB_WIDTH}px`, aspectRatio }">
       <img v-if="thumb" class="thumb__image" :src="thumb.url" alt="" draggable="false" />
+      <!-- Shown only on the copy that follows the cursor during a drag. -->
+      <span v-if="groupSize > 1" class="thumb__drag-count">
+        {{ t("page.dragCount", { count: groupSize }) }}
+      </span>
     </div>
     <figcaption class="thumb__number">{{ number }}</figcaption>
   </figure>
@@ -113,6 +124,7 @@ watch(
 }
 
 .thumb__frame {
+  position: relative;
   background: #fff;
   border: 1px solid #d0d0d0;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
@@ -132,6 +144,35 @@ watch(
   font-size: 12px;
   text-align: center;
   color: #555;
+}
+
+.thumb__drag-count {
+  display: none;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #000;
+  background: var(--brand-gradient);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* The copy that follows the cursor. */
+.thumb--dragged {
+  opacity: 0.9;
+  cursor: grabbing;
+}
+
+.thumb--dragged .thumb__drag-count {
+  display: block;
+}
+
+/* The gap that shows where the page will land. */
+.thumb--placeholder {
+  opacity: 0.3;
 }
 
 .thumb--selected {

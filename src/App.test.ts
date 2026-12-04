@@ -11,6 +11,7 @@ vi.mock("./ipc", () => ({
   readFile: vi.fn(),
   writeFile: vi.fn(),
   pickPdfFile: vi.fn(),
+  pickFilesToAdd: vi.fn(),
   pickSavePath: vi.fn(),
   askUnsavedChanges: vi.fn(),
   setWindowTitle: vi.fn(async () => {}),

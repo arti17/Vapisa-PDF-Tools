@@ -1,5 +1,5 @@
 import { useI18n } from "vue-i18n";
-import { askUnsavedChanges, pickPdfFile, pickSavePath } from "../ipc";
+import { askUnsavedChanges, pickFilesToAdd, pickPdfFile, pickSavePath } from "../ipc";
 import { pageKey } from "../pdf/types";
 import { isPdfPath, siblingPath, useDocumentStore } from "../stores/document";
 
@@ -33,6 +33,17 @@ export function useFileActions() {
 
   let asking = false;
 
+  /** The document's name for messages and file names; a new document has no file yet. */
+  function documentName(): string {
+    return store.fileName ?? t("app.untitled");
+  }
+
+  /** A path in the document's folder; for a new document, the folder of its first file. */
+  function pathNextToDocument(fileName: string): string {
+    const [firstSource] = store.sources.values();
+    return siblingPath(store.filePath ?? firstSource?.path ?? "", fileName);
+  }
+
   /**
    * Call before anything that throws the current document away. Resolves to
    * true if it is fine to go on: nothing to lose, changes saved, or the user
@@ -50,15 +61,15 @@ export function useFileActions() {
     try {
       const choice = await askUnsavedChanges({
         title: t("unsaved.title"),
-        message: t("unsaved.message", { name: store.fileName }),
+        message: t("unsaved.message", { name: documentName() }),
         save: t("unsaved.save"),
         discard: t("unsaved.discard"),
         cancel: t("unsaved.cancel"),
       });
       if (choice === "cancel") return false;
       if (choice === "discard") return true;
-      // If saving fails the document must stay open, with the error shown.
-      return await store.save();
+      // If saving fails or is cancelled the document must stay open.
+      return await save();
     } finally {
       asking = false;
     }
@@ -70,24 +81,41 @@ export function useFileActions() {
     if (path) await store.openPdf(path);
   }
 
+  /** Shows the dialog for adding PDFs and images to the document. */
+  async function addFiles(): Promise<void> {
+    await store.addFiles(await pickFilesToAdd(t("dialog.addFilter")));
+  }
+
+  /**
+   * Files dropped into the window. A single PDF dropped on an empty window is
+   * opened, so that Save writes back to it. Anything else is added to the
+   * document (starting a new one if needed), which never discards work.
+   */
   async function openDropped(paths: string[]): Promise<void> {
-    if (paths.some(isPdfPath) && !(await confirmDiscard())) return;
-    await store.openDropped(paths);
+    if (!store.hasDocument && paths.length === 1 && isPdfPath(paths[0])) {
+      await store.openPdf(paths[0]);
+    } else {
+      await store.addFiles(paths);
+    }
   }
 
-  async function save(): Promise<void> {
-    await store.save();
+  /** Resolves to whether the document was written. */
+  async function saveAs(): Promise<boolean> {
+    if (!store.canSaveAs) return false;
+    const suggested = store.filePath ?? pathNextToDocument(`${documentName()}.pdf`);
+    const path = await pickSavePath(suggested, t("dialog.pdfFilter"));
+    return path !== null && (await store.saveAs(withPdfExtension(path)));
   }
 
-  async function saveAs(): Promise<void> {
-    if (!store.canSaveAs || store.filePath === null) return;
-    const path = await pickSavePath(store.filePath, t("dialog.pdfFilter"));
-    if (path) await store.saveAs(withPdfExtension(path));
+  /** Saves over the document's file; a new document has none yet, so it asks for one. */
+  async function save(): Promise<boolean> {
+    if (store.filePath === null) return store.dirty && (await saveAs());
+    return store.save();
   }
 
   /** Suggested name for the extracted file, e.g. "report - pages 2-5.pdf". */
   function extractFileName(): string {
-    const name = (store.fileName ?? "").replace(/\.pdf$/i, "");
+    const name = documentName().replace(/\.pdf$/i, "");
     const positions = store.pages.flatMap((page, index) =>
       store.isSelected(pageKey(page)) ? [index + 1] : [],
     );
@@ -102,11 +130,11 @@ export function useFileActions() {
   }
 
   async function extract(): Promise<void> {
-    if (!store.canExtract || store.filePath === null) return;
-    const suggested = siblingPath(store.filePath, extractFileName());
+    if (!store.canExtract) return;
+    const suggested = pathNextToDocument(extractFileName());
     const path = await pickSavePath(suggested, t("dialog.pdfFilter"));
     if (path) await store.extractSelected(withPdfExtension(path));
   }
 
-  return { confirmDiscard, open, openDropped, save, saveAs, extract };
+  return { confirmDiscard, open, addFiles, openDropped, save, saveAs, extract };
 }

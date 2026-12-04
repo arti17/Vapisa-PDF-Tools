@@ -3,7 +3,14 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
 import { i18n } from "../i18n";
-import { askUnsavedChanges, pickPdfFile, pickSavePath, readFile, writeFile } from "../ipc";
+import {
+  askUnsavedChanges,
+  pickFilesToAdd,
+  pickPdfFile,
+  pickSavePath,
+  readFile,
+  writeFile,
+} from "../ipc";
 import { buildPdf } from "../pdf/build";
 import { loadPdf, type LoadedPdf } from "../pdf/render";
 import { pageKey } from "../pdf/types";
@@ -14,10 +21,15 @@ vi.mock("../ipc", () => ({
   readFile: vi.fn(),
   writeFile: vi.fn(),
   pickPdfFile: vi.fn(),
+  pickFilesToAdd: vi.fn(),
   pickSavePath: vi.fn(),
   askUnsavedChanges: vi.fn(),
 }));
 vi.mock("../pdf/render", () => ({ closePdf: vi.fn(), loadPdf: vi.fn(), releaseSource: vi.fn() }));
+vi.mock("../pdf/images", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../pdf/images")>()),
+  imageToPdf: vi.fn(async () => new ArrayBuffer(16)),
+}));
 vi.mock("../pdf/build", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pdf/build")>()),
   buildPdf: vi.fn(),
@@ -31,7 +43,10 @@ function fakePdf(pageCount: number): LoadedPdf {
   };
 }
 
-/** The composable needs a component (for i18n), so it runs inside a blank one. */
+/**
+ * The composable needs a component (for i18n), so it runs inside a blank one.
+ * Opens report.pdf with `pageCount` pages; 0 leaves the window empty.
+ */
 async function setup(pageCount = 5) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -47,8 +62,10 @@ async function setup(pageCount = 5) {
   );
 
   const store = useDocumentStore();
-  vi.mocked(loadPdf).mockResolvedValue(fakePdf(pageCount));
-  await store.openPdf("C:\\docs\\report.pdf");
+  vi.mocked(loadPdf).mockResolvedValue(fakePdf(pageCount || 1));
+  if (pageCount > 0) await store.openPdf("C:\\docs\\report.pdf");
+  // Files added later have one page each.
+  vi.mocked(loadPdf).mockResolvedValue(fakePdf(1));
   vi.mocked(readFile).mockClear();
 
   return {
@@ -76,6 +93,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue(new Uint8Array([1]));
   vi.mocked(pickPdfFile).mockReset().mockResolvedValue(null);
+  vi.mocked(pickFilesToAdd).mockReset().mockResolvedValue([]);
   vi.mocked(pickSavePath).mockReset().mockResolvedValue(null);
   vi.mocked(askUnsavedChanges).mockReset().mockResolvedValue("cancel");
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -190,27 +208,123 @@ describe("open", () => {
     expect(store.fileName).toBe("report.pdf");
     expect(store.dirty).toBe(true);
   });
+});
 
-  it("asks before a dropped PDF replaces an edited document", async () => {
-    const { actions, store, edit } = await setup();
-    edit();
+describe("dropped files", () => {
+  it("opens a single PDF dropped on an empty window, so Save writes back to it", async () => {
+    const { actions, store } = await setup(0);
 
     await actions.openDropped(["C:\\docs\\other.pdf"]);
-    expect(store.fileName).toBe("report.pdf");
 
-    vi.mocked(askUnsavedChanges).mockResolvedValue("discard");
-    await actions.openDropped(["C:\\docs\\other.pdf"]);
-    expect(store.fileName).toBe("other.pdf");
+    expect(store.filePath).toBe("C:\\docs\\other.pdf");
+    expect(store.dirty).toBe(false);
   });
 
-  it("does not ask when the dropped files contain no PDF", async () => {
-    const { actions, store, edit } = await setup();
+  it("starts a new document from images or several files dropped on an empty window", async () => {
+    const { actions, store } = await setup(0);
+
+    await actions.openDropped(["C:\\in\\b.jpg", "C:\\in\\a.pdf"]);
+
+    expect(store.filePath).toBeNull();
+    expect(store.pages).toHaveLength(2);
+    expect(store.dirty).toBe(true);
+  });
+
+  it("adds to the open document without asking, even with unsaved changes", async () => {
+    const { actions, store, edit } = await setup(3);
     edit();
 
-    await actions.openDropped(["C:\\docs\\photo.png"]);
+    await actions.openDropped(["C:\\docs\\other.pdf"]);
 
     expect(askUnsavedChanges).not.toHaveBeenCalled();
-    expect(store.error).toEqual({ key: "errors.notPdf" });
+    expect(store.fileName).toBe("report.pdf");
+    expect(store.pages).toHaveLength(4);
+  });
+
+  it("reports dropped files that cannot be added", async () => {
+    const { actions, store } = await setup(3);
+
+    await actions.openDropped(["C:\\docs\\notes.txt"]);
+
+    expect(store.error).toEqual({ key: "errors.addFailed", name: "notes.txt" });
+    expect(store.pages).toHaveLength(3);
+  });
+});
+
+describe("add files", () => {
+  it("adds the files picked in the dialog", async () => {
+    vi.mocked(pickFilesToAdd).mockResolvedValue(["C:\\in\\scan.png", "C:\\in\\extra.pdf"]);
+    const { actions, store } = await setup(2);
+
+    await actions.addFiles();
+
+    expect(pickFilesToAdd).toHaveBeenCalledExactlyOnceWith("PDF documents and images");
+    expect(store.pages).toHaveLength(4);
+  });
+
+  it("does nothing when the dialog is cancelled", async () => {
+    const { actions, store } = await setup(2);
+
+    await actions.addFiles();
+
+    expect(store.pages).toHaveLength(2);
+    expect(store.canUndo).toBe(false);
+  });
+});
+
+describe("a new document without a file", () => {
+  async function setupUntitled() {
+    const context = await setup(0);
+    await context.store.addFiles(["C:\\scans\\b.png", "C:\\scans\\a.png"]);
+    return context;
+  }
+
+  it("Save asks where to save, suggesting Untitled.pdf next to the first file", async () => {
+    vi.mocked(pickSavePath).mockResolvedValue("C:\\out\\scans.pdf");
+    const { actions, store } = await setupUntitled();
+
+    await expect(actions.save()).resolves.toBe(true);
+
+    expect(pickSavePath).toHaveBeenCalledExactlyOnceWith(
+      "C:\\scans\\Untitled.pdf",
+      "PDF documents",
+    );
+    expect(store.filePath).toBe("C:\\out\\scans.pdf");
+    expect(store.dirty).toBe(false);
+  });
+
+  it("stays unsaved when that dialog is cancelled", async () => {
+    const { actions, store } = await setupUntitled();
+
+    await expect(actions.save()).resolves.toBe(false);
+
+    expect(store.dirty).toBe(true);
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("is named Untitled in the unsaved-changes question, and Save there asks for a path", async () => {
+    vi.mocked(askUnsavedChanges).mockResolvedValue("save");
+    const { actions } = await setupUntitled();
+
+    // The save dialog is cancelled, so the document must not be discarded.
+    await expect(actions.confirmDiscard()).resolves.toBe(false);
+
+    expect(askUnsavedChanges).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "Do you want to save the changes to Untitled?" }),
+    );
+    expect(pickSavePath).toHaveBeenCalledTimes(1);
+  });
+
+  it("suggests extract names based on Untitled", async () => {
+    const { actions, select } = await setupUntitled();
+    select(2);
+
+    await actions.extract();
+
+    expect(pickSavePath).toHaveBeenCalledExactlyOnceWith(
+      "C:\\scans\\Untitled - page 2.pdf",
+      "PDF documents",
+    );
   });
 });
 

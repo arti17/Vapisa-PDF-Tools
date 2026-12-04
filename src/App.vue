@@ -17,8 +17,10 @@ useShortcuts({ open: files.open, save: files.save, saveAs: files.saveAs });
 // The window title shows the file name, with "*" while there are unsaved changes.
 watchEffect(() => {
   const app = t("app.name");
-  const title = store.fileName
-    ? t("app.windowTitle", { file: `${store.fileName}${store.dirty ? "*" : ""}`, app })
+  // A document started with "Add files" has no file name until it is saved.
+  const name = store.fileName ?? t("app.untitled");
+  const title = store.hasDocument
+    ? t("app.windowTitle", { file: `${name}${store.dirty ? "*" : ""}`, app })
     : app;
   setWindowTitle(title).catch((error: unknown) => console.error("Failed to set title", error));
 });
@@ -43,6 +45,7 @@ onBeforeUnmount(() => {
   <div class="app">
     <Toolbar
       @open="files.open()"
+      @add-files="files.addFiles()"
       @save="files.save()"
       @save-as="files.saveAs()"
       @extract="files.extract()"

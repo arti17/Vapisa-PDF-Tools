@@ -1,10 +1,13 @@
 {
   "app": {
     "name": "Vapisa PDF Tools",
-    "windowTitle": "{file} - {app}"
+    "windowTitle": "{file} - {app}",
+    "untitled": "Untitled"
   },
   "toolbar": {
     "open": "Open",
+    "addFiles": "Add files",
+    "addFilesHint": "Add PDFs and images after the selected page, or at the end",
     "save": "Save",
     "saveAs": "Save as",
     "undo": "Undo",
@@ -22,15 +25,16 @@
   },
   "empty": {
     "title": "Open a PDF to get started",
-    "hint": "Click Open or drop a PDF file into this window",
+    "hint": "Click Open, or drop PDF and image files into this window",
     "noPages": "No pages left",
     "noPagesHint": "Undo to bring the deleted pages back"
   },
   "drop": {
-    "hint": "Drop a PDF to open it"
+    "hint": "Drop PDF and image files here"
   },
   "dialog": {
-    "pdfFilter": "PDF documents"
+    "pdfFilter": "PDF documents",
+    "addFilter": "PDF documents and images"
   },
   "unsaved": {
     "title": "Unsaved changes",
@@ -45,11 +49,12 @@
     "extractMany": "{name} - extracted"
   },
   "page": {
-    "label": "Page {number}"
+    "label": "Page {number}",
+    "dragCount": "{count} pages"
   },
   "errors": {
     "openFailed": "Could not open {name}",
-    "notPdf": "Only PDF files can be opened",
+    "addFailed": "Could not add: {name}. Only PDF, JPG and PNG files are supported.",
     "saveFailed": "Could not save {name}. The file may be open in another program, or the folder may be read-only.",
     "saveProtected": "This PDF is password-protected, so it cannot be saved with changes",
     "dismiss": "Dismiss"

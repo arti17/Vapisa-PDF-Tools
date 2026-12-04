@@ -31,6 +31,16 @@ export function pickPdfFile(filterName: string): Promise<string | null> {
   });
 }
 
+/** Shows the native "Open" dialog for any number of PDFs and images. Resolves to [] on cancel. */
+export async function pickFilesToAdd(filterName: string): Promise<string[]> {
+  const paths = await open({
+    multiple: true,
+    directory: false,
+    filters: [{ name: filterName, extensions: ["pdf", "jpg", "jpeg", "png"] }],
+  });
+  return paths ?? [];
+}
+
 /** Shows the native "Save" dialog for a PDF. Resolves to null if the user cancels. */
 export function pickSavePath(defaultPath: string, filterName: string): Promise<string | null> {
   return save({ defaultPath, filters: [{ name: filterName, extensions: ["pdf"] }] });
