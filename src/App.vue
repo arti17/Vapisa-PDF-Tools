@@ -5,6 +5,7 @@ import DropZone from "./components/DropZone.vue";
 import PageGrid from "./components/PageGrid.vue";
 import Toolbar from "./components/Toolbar.vue";
 import { useFileActions } from "./composables/fileActions";
+import { useLaunchFiles } from "./composables/launch";
 import { useShortcuts } from "./composables/shortcuts";
 import { onCloseRequested, setWindowTitle } from "./ipc";
 import { useDocumentStore } from "./stores/document";
@@ -13,6 +14,7 @@ const { t } = useI18n();
 const store = useDocumentStore();
 const files = useFileActions();
 useShortcuts({ open: files.open, save: files.save, saveAs: files.saveAs });
+useLaunchFiles(files.openLaunch);
 
 // The window title shows the file name, with "*" while there are unsaved changes.
 watchEffect(() => {

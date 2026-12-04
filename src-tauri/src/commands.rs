@@ -9,6 +9,24 @@ use std::path::Path;
 
 use tauri::ipc::Response;
 
+// `crate::` is the root of our own crate: this imports from src/cli.rs.
+use crate::cli::{Launch, PendingLaunches};
+
+/// Returns the launches the window has not handled yet: the files the app
+/// was started with, plus files from later starts that were forwarded to
+/// this process. Each launch is returned only once.
+///
+/// `tauri::State` gives a command access to a value registered with
+/// `.manage(...)` in lib.rs. Tauri finds it by its type, `PendingLaunches`.
+///
+/// This command is not `async`: it only moves a small list, so running it on
+/// the main thread is fine. The returned `Vec<Launch>` is converted to a JSON
+/// array automatically, because `Launch` implements `Serialize`.
+#[tauri::command]
+pub fn startup_files(pending: tauri::State<'_, PendingLaunches>) -> Vec<Launch> {
+    pending.take_all()
+}
+
 /// Reads a whole file and returns its raw bytes to the frontend.
 ///
 /// `#[tauri::command]` is an attribute macro: it generates the glue code that

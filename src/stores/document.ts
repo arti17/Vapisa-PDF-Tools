@@ -161,6 +161,49 @@ export const useDocumentStore = defineStore("document", () => {
   }
 
   /**
+   * Loads files as sources, in file-name order. Files that cannot be loaded
+   * are reported through `error` and skipped. Resolves to null if another
+   * document was opened meanwhile; the loaded files are dropped then.
+   */
+  async function loadSources(paths: string[], openId: number): Promise<Source[] | null> {
+    error.value = null;
+    const loaded: Source[] = [];
+    const failed: string[] = [];
+    const sorted = [...paths].sort((a, b) => byName.compare(baseName(a), baseName(b)));
+    try {
+      for (const path of sorted) {
+        openingName.value = baseName(path);
+        try {
+          loaded.push(await loadSource(path));
+        } catch (cause) {
+          console.error(`Failed to add ${path}`, cause);
+          failed.push(baseName(path));
+        }
+      }
+    } finally {
+      if (openId === lastOpenId) openingName.value = null;
+    }
+
+    if (openId !== lastOpenId) {
+      for (const source of loaded) releaseSource(source);
+      return null;
+    }
+    if (failed.length > 0) error.value = { key: "errors.addFailed", name: failed.join(", ") };
+    return loaded;
+  }
+
+  /** One PageRef for every page of the given sources, in order. */
+  function pagesOf(sourceList: Source[]): PageRef[] {
+    return sourceList.flatMap((source) =>
+      Array.from({ length: source.pageCount }, (_, pageIndex) => ({
+        sourceId: source.id,
+        pageIndex,
+        rotation: 0 as const,
+      })),
+    );
+  }
+
+  /**
    * Adds PDFs and images to the document, in file-name order: after the last
    * selected page, or at the end when nothing is selected. With no document
    * open this starts a new, unnamed one. Files that cannot be added are
@@ -168,41 +211,10 @@ export const useDocumentStore = defineStore("document", () => {
    */
   async function addFiles(paths: string[]): Promise<void> {
     if (paths.length === 0) return;
-    const openId = lastOpenId;
-    error.value = null;
+    const added = await loadSources(paths, lastOpenId);
+    if (!added || added.length === 0) return;
 
-    const added: Source[] = [];
-    const failed: string[] = [];
-    const sorted = [...paths].sort((a, b) => byName.compare(baseName(a), baseName(b)));
-    try {
-      for (const path of sorted) {
-        openingName.value = baseName(path);
-        try {
-          added.push(await loadSource(path));
-        } catch (cause) {
-          console.error(`Failed to add ${path}`, cause);
-          failed.push(baseName(path));
-        }
-      }
-    } finally {
-      openingName.value = null;
-    }
-
-    // Another document was opened while the files were loading.
-    if (openId !== lastOpenId) {
-      for (const source of added) releaseSource(source);
-      return;
-    }
-    if (failed.length > 0) error.value = { key: "errors.addFailed", name: failed.join(", ") };
-    if (added.length === 0) return;
-
-    const newPages: PageRef[] = added.flatMap((source) =>
-      Array.from({ length: source.pageCount }, (_, pageIndex) => ({
-        sourceId: source.id,
-        pageIndex,
-        rotation: 0 as const,
-      })),
-    );
+    const newPages = pagesOf(added);
     const lastSelected = pages.value.findLastIndex((page) => isSelected(pageKey(page)));
     const insertAt = lastSelected === -1 ? pages.value.length : lastSelected + 1;
 
@@ -214,6 +226,30 @@ export const useDocumentStore = defineStore("document", () => {
     // The added pages become the selection, so they are easy to spot and move.
     selectedKeys.value = new Set(newPages.map(pageKey));
     anchorKey.value = pageKey(newPages[0]);
+  }
+
+  /**
+   * Replaces the current document with a new, unnamed one made of the given
+   * PDFs and images, in file-name order. If none of the files can be loaded,
+   * the current document stays.
+   */
+  async function newFromFiles(paths: string[]): Promise<void> {
+    if (paths.length === 0) return;
+    // Like openPdf, this takes a new number: the newest request wins.
+    const loaded = await loadSources(paths, ++lastOpenId);
+    if (!loaded || loaded.length === 0) return;
+
+    const previousSources = sources.value;
+    sources.value = new Map(loaded.map((source) => [source.id, source] as const));
+    pages.value = pagesOf(loaded);
+    filePath.value = null;
+    // Nothing of this document is on disk yet, so it starts out unsaved.
+    savedPages.value = [];
+    past.value = [];
+    future.value = [];
+    clearSelection();
+
+    for (const previous of previousSources.values()) releaseSource(previous);
   }
 
   function clearError(): void {
@@ -409,6 +445,7 @@ export const useDocumentStore = defineStore("document", () => {
     error,
     openPdf,
     addFiles,
+    newFromFiles,
     clearError,
     canSave,
     canSaveAs,

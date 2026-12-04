@@ -1,5 +1,5 @@
 import { useI18n } from "vue-i18n";
-import { askUnsavedChanges, pickFilesToAdd, pickPdfFile, pickSavePath } from "../ipc";
+import { askUnsavedChanges, pickFilesToAdd, pickPdfFile, pickSavePath, type Launch } from "../ipc";
 import { pageKey } from "../pdf/types";
 import { isPdfPath, siblingPath, useDocumentStore } from "../stores/document";
 
@@ -99,6 +99,25 @@ export function useFileActions() {
     }
   }
 
+  /**
+   * Files the program was started with (Explorer menu, Send To, command
+   * line). One PDF to open becomes the document, so Save writes back to it.
+   * Anything else - several files, images, or a merge - becomes a new unnamed
+   * document. Either way the current document is replaced, after asking
+   * about unsaved changes.
+   */
+  async function openLaunch(launch: Launch): Promise<void> {
+    if (launch.paths.length === 0) return;
+    if (!(await confirmDiscard())) return;
+
+    const [first] = launch.paths;
+    if (launch.mode === "open" && launch.paths.length === 1 && isPdfPath(first)) {
+      await store.openPdf(first);
+    } else {
+      await store.newFromFiles(launch.paths);
+    }
+  }
+
   /** Resolves to whether the document was written. */
   async function saveAs(): Promise<boolean> {
     if (!store.canSaveAs) return false;
@@ -136,5 +155,5 @@ export function useFileActions() {
     if (path) await store.extractSelected(withPdfExtension(path));
   }
 
-  return { confirmDiscard, open, addFiles, openDropped, save, saveAs, extract };
+  return { confirmDiscard, open, addFiles, openDropped, openLaunch, save, saveAs, extract };
 }

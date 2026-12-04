@@ -17,6 +17,8 @@ vi.mock("./ipc", () => ({
   setWindowTitle: vi.fn(async () => {}),
   onCloseRequested: vi.fn(async () => () => {}),
   onFileDrop: vi.fn(async () => () => {}),
+  startupFiles: vi.fn(async () => []),
+  onFilesOpened: vi.fn(async () => () => {}),
 }));
 vi.mock("./pdf/render", () => ({
   THUMB_WIDTH: 160,

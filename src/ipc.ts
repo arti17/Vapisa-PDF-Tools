@@ -2,6 +2,7 @@
 // the rest of the frontend does not depend on Tauri directly and tests can
 // mock this one module.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message, open, save } from "@tauri-apps/plugin-dialog";
@@ -97,4 +98,28 @@ export function onFileDrop(handler: (event: FileDropEvent) => void): Promise<() 
     else if (payload.type === "leave") handler({ type: "leave" });
     else handler({ type: "hover" });
   });
+}
+
+/** One start of the program: why it was started and with which files. */
+export interface Launch {
+  mode: "open" | "merge";
+  paths: string[];
+}
+
+/**
+ * Takes the launches that have not been handled yet: the files this process
+ * was started with and files forwarded from later starts. Each launch is
+ * returned only once.
+ */
+export function startupFiles(): Promise<Launch[]> {
+  return invoke<Launch[]>("startup_files");
+}
+
+/**
+ * Calls `handler` when a later start of the program has forwarded its files
+ * here; they are then waiting in startupFiles(). Resolves to a function that
+ * stops listening.
+ */
+export function onFilesOpened(handler: () => void): Promise<() => void> {
+  return listen("files-opened", () => handler());
 }

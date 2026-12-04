@@ -933,3 +933,70 @@ describe("move pages", () => {
     expect(rotations()).toEqual([0, 0, 90]);
   });
 });
+
+describe("new document from files", () => {
+  it("replaces the open document with an unnamed one, in file-name order", async () => {
+    pageCountsByFile({ "report.pdf": 3, "a.pdf": 2 });
+    const store = useDocumentStore();
+    await store.openPdf("/docs/report.pdf");
+    const [oldSource] = store.sources.values();
+    store.selectAll();
+
+    await store.newFromFiles(["/in/b.png", "/in/a.pdf"]);
+
+    expect(describePages(store)).toEqual(["a.pdf:1", "a.pdf:2", "b.png:1"]);
+    expect(store.sources.size).toBe(2);
+    expect(store.filePath).toBeNull();
+    expect(store.hasDocument).toBe(true);
+    expect(store.dirty).toBe(true);
+    expect(store.canUndo).toBe(false);
+    expect(store.selectedCount).toBe(0);
+    expect(releaseSource).toHaveBeenCalledExactlyOnceWith(oldSource);
+  });
+
+  it("works with nothing open", async () => {
+    const store = useDocumentStore();
+
+    await store.newFromFiles(["/in/scan.jpg"]);
+
+    expect(describePages(store)).toEqual(["scan.jpg:1"]);
+    expect(store.dirty).toBe(true);
+  });
+
+  it("keeps the current document when none of the files can be loaded", async () => {
+    const { store, order } = await openDocument(3);
+
+    await store.newFromFiles(["/in/notes.txt"]);
+    await store.newFromFiles([]);
+
+    expect(order()).toEqual([1, 2, 3]);
+    expect(store.filePath).toBe("/docs/report.pdf");
+    expect(store.dirty).toBe(false);
+    expect(store.error).toEqual({ key: "errors.addFailed", name: "notes.txt" });
+    expect(releaseSource).not.toHaveBeenCalled();
+  });
+
+  it("skips files that cannot be loaded and reports them", async () => {
+    const store = useDocumentStore();
+
+    await store.newFromFiles(["/in/photo.heic", "/in/a.pdf"]);
+
+    expect(describePages(store)).toEqual(["a.pdf:1"]);
+    expect(store.error).toEqual({ key: "errors.addFailed", name: "photo.heic" });
+  });
+
+  it("gives way to a document opened after it started", async () => {
+    let finishRead!: (bytes: ArrayBuffer) => void;
+    const store = useDocumentStore();
+    vi.mocked(readFile).mockReturnValueOnce(new Promise((resolve) => (finishRead = resolve)));
+
+    const merging = store.newFromFiles(["/in/slow.pdf"]);
+    await store.openPdf("/docs/later.pdf");
+    finishRead(new ArrayBuffer(8));
+    await merging;
+
+    expect(describePages(store)).toEqual(["later.pdf:1"]);
+    expect(store.filePath).toBe("/docs/later.pdf");
+    expect(store.openingName).toBeNull();
+  });
+});

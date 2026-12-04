@@ -395,3 +395,64 @@ describe("extract", () => {
     expect(pickSavePath).not.toHaveBeenCalled();
   });
 });
+
+describe("launch files", () => {
+  it("opens a single PDF as the document", async () => {
+    const { actions, store } = await setup(0);
+
+    await actions.openLaunch({ mode: "open", paths: ["C:\\docs\\other.pdf"] });
+
+    expect(store.filePath).toBe("C:\\docs\\other.pdf");
+    expect(store.dirty).toBe(false);
+  });
+
+  it("makes a new unnamed document from several files, an image, or a merge", async () => {
+    const launches = [
+      { mode: "open", paths: ["C:\\in\\a.pdf", "C:\\in\\b.pdf"] },
+      { mode: "open", paths: ["C:\\in\\photo.jpg"] },
+      { mode: "merge", paths: ["C:\\in\\a.pdf"] },
+    ] as const;
+
+    for (const launch of launches) {
+      const { actions, store } = await setup(0);
+      await actions.openLaunch({ mode: launch.mode, paths: [...launch.paths] });
+
+      expect(store.filePath).toBeNull();
+      expect(store.pages).toHaveLength(launch.paths.length);
+      expect(store.dirty).toBe(true);
+    }
+  });
+
+  it("replaces a clean document without asking", async () => {
+    const { actions, store } = await setup(3);
+
+    await actions.openLaunch({ mode: "merge", paths: ["C:\\in\\a.pdf", "C:\\in\\b.pdf"] });
+
+    expect(askUnsavedChanges).not.toHaveBeenCalled();
+    expect(store.fileName).toBeNull();
+    expect(store.pages).toHaveLength(2);
+  });
+
+  it("asks before replacing an edited document, and keeps it on cancel", async () => {
+    const { actions, store, edit } = await setup(3);
+    edit();
+
+    await actions.openLaunch({ mode: "open", paths: ["C:\\docs\\other.pdf"] });
+    expect(askUnsavedChanges).toHaveBeenCalledTimes(1);
+    expect(store.fileName).toBe("report.pdf");
+
+    vi.mocked(askUnsavedChanges).mockResolvedValue("discard");
+    await actions.openLaunch({ mode: "open", paths: ["C:\\docs\\other.pdf"] });
+    expect(store.fileName).toBe("other.pdf");
+  });
+
+  it("does nothing for a launch without files", async () => {
+    const { actions, store, edit } = await setup(3);
+    edit();
+
+    await actions.openLaunch({ mode: "open", paths: [] });
+
+    expect(askUnsavedChanges).not.toHaveBeenCalled();
+    expect(store.fileName).toBe("report.pdf");
+  });
+});
