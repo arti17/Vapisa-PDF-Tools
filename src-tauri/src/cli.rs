@@ -179,10 +179,15 @@ mod tests {
     fn relative_paths_are_resolved_against_the_working_folder() {
         let launch = parse(&["a.pdf", "sub/b.pdf", "/docs/c.pdf"]);
 
-        assert_eq!(
-            launch.paths,
-            ["/work/a.pdf", "/work/sub/b.pdf", "/docs/c.pdf"]
-        );
+        // `Path::join` inserts the platform's own separator, so the expected
+        // text differs: "/" on macOS and Linux, "\" on Windows.
+        // `#[cfg(...)]` on a statement compiles it only on that platform.
+        #[cfg(not(target_os = "windows"))]
+        let expected = ["/work/a.pdf", "/work/sub/b.pdf", "/docs/c.pdf"];
+        #[cfg(target_os = "windows")]
+        let expected = [r"/work\a.pdf", r"/work\sub/b.pdf", "/docs/c.pdf"];
+
+        assert_eq!(launch.paths, expected);
     }
 
     #[test]
