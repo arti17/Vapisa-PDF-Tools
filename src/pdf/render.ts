@@ -2,6 +2,7 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-d
 // `?url` makes Vite emit the worker as a separate file and gives us its URL.
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { ThumbCache, type Thumb } from "./cache";
+import { FileProblemError, problemFromPdfjsError } from "./errors";
 import { TaskQueue, type TaskHandle } from "./queue";
 import type { PageRef, PageSize, Source } from "./types";
 
@@ -28,9 +29,32 @@ export interface LoadedPdf {
   firstPageSize: PageSize;
 }
 
-/** Parses a PDF. Rejects for broken or password-protected files. */
+/**
+ * Parses a PDF. Rejects with a FileProblemError for files that cannot be
+ * used: broken, needing a password, or protected against changes.
+ */
 export async function loadPdf(bytes: ArrayBuffer): Promise<LoadedPdf> {
-  const doc = await getDocument({
+  const doc = await openDocument(bytes);
+
+  try {
+    // A PDF has permission flags only when it is encrypted. Such a file can
+    // be shown, but its pages cannot be copied into a new PDF on save, so
+    // it is refused here rather than after the user has edited it.
+    if ((await doc.getPermissions()) !== null) throw new FileProblemError("protected");
+
+    const firstPage = await doc.getPage(1);
+    const { width, height } = firstPage.getViewport({ scale: 1 });
+    return { doc, pageCount: doc.numPages, firstPageSize: { width, height } };
+  } catch (error) {
+    closePdf(doc);
+    throw error instanceof FileProblemError
+      ? error
+      : new FileProblemError(problemFromPdfjsError(error), error);
+  }
+}
+
+async function openDocument(bytes: ArrayBuffer): Promise<PDFDocumentProxy> {
+  const task = getDocument({
     // pdf.js transfers the buffer to its worker, which empties it on this
     // side. The original bytes are needed again to build the PDF on save, so
     // pdf.js gets a copy.
@@ -40,15 +64,13 @@ export async function loadPdf(bytes: ArrayBuffer): Promise<LoadedPdf> {
     standardFontDataUrl: `${ASSETS_URL}standard_fonts/`,
     wasmUrl: `${ASSETS_URL}wasm/`,
     iccUrl: `${ASSETS_URL}iccs/`,
-  }).promise;
+  });
 
   try {
-    const firstPage = await doc.getPage(1);
-    const { width, height } = firstPage.getViewport({ scale: 1 });
-    return { doc, pageCount: doc.numPages, firstPageSize: { width, height } };
+    return await task.promise;
   } catch (error) {
-    closePdf(doc);
-    throw error;
+    void task.destroy();
+    throw new FileProblemError(problemFromPdfjsError(error), error);
   }
 }
 

@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readFile, writeFile } from "../ipc";
 import { buildPdf, ProtectedPdfError } from "../pdf/build";
 import { imageToPdf } from "../pdf/images";
-import { closePdf, loadPdf, releaseSource, type LoadedPdf } from "../pdf/render";
+import { FileProblemError } from "../pdf/errors";
+import { loadPdf, releaseSource, type LoadedPdf } from "../pdf/render";
 import { pageKey } from "../pdf/types";
 import { baseName, HISTORY_LIMIT, isPdfPath, siblingPath, useDocumentStore } from "./document";
 
@@ -20,7 +21,6 @@ vi.mock("../pdf/images", async (importOriginal) => ({
   imageToPdf: vi.fn(),
 }));
 vi.mock("../pdf/render", () => ({
-  closePdf: vi.fn(),
   loadPdf: vi.fn(),
   releaseSource: vi.fn(),
 }));
@@ -47,7 +47,6 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async () => fakePdf(1));
   vi.mocked(releaseSource).mockReset();
-  vi.mocked(closePdf).mockReset();
   vi.mocked(writeFile).mockReset().mockResolvedValue();
   vi.mocked(buildPdf).mockReset().mockResolvedValue(BUILT_PDF);
   vi.mocked(imageToPdf).mockReset().mockResolvedValue(IMAGE_PDF);
@@ -97,7 +96,7 @@ describe("document store", () => {
     expect(store.fileName).toBe("report.pdf");
     expect(store.dirty).toBe(false);
     expect(store.openingName).toBeNull();
-    expect(store.error).toBeNull();
+    expect(store.errors).toEqual([]);
   });
 
   it("replaces the previous document and releases its source", async () => {
@@ -117,7 +116,7 @@ describe("document store", () => {
   it("keeps the current document and reports an error when a file cannot be opened", async () => {
     vi.mocked(loadPdf)
       .mockResolvedValueOnce(fakePdf(2))
-      .mockRejectedValueOnce(new Error("Invalid PDF structure"));
+      .mockRejectedValueOnce(new FileProblemError("damaged"));
     const store = useDocumentStore();
 
     await store.openPdf("/docs/good.pdf");
@@ -125,7 +124,7 @@ describe("document store", () => {
 
     expect(store.fileName).toBe("good.pdf");
     expect(store.pages).toHaveLength(2);
-    expect(store.error).toEqual({ key: "errors.openFailed", name: "broken.pdf" });
+    expect(store.errors).toEqual([{ key: "errors.file.damaged", name: "broken.pdf" }]);
     expect(store.openingName).toBeNull();
     expect(releaseSource).not.toHaveBeenCalled();
   });
@@ -137,7 +136,7 @@ describe("document store", () => {
     await store.openPdf("C:\\missing.pdf");
 
     expect(store.pages).toEqual([]);
-    expect(store.error).toEqual({ key: "errors.openFailed", name: "missing.pdf" });
+    expect(store.errors).toEqual([{ key: "errors.file.unreadable", name: "missing.pdf" }]);
   });
 
   it("lets the latest open win when two files are opened at once", async () => {
@@ -155,7 +154,8 @@ describe("document store", () => {
 
     expect(store.fileName).toBe("fast.pdf");
     expect(store.pages).toHaveLength(4);
-    expect(closePdf).toHaveBeenCalledExactlyOnceWith(slowPdf.doc);
+    // The document that lost the race is released, not left open.
+    expect(releaseSource).toHaveBeenCalledWith(expect.objectContaining({ pdfjsDoc: slowPdf.doc }));
   });
 });
 
@@ -526,7 +526,7 @@ describe("save", () => {
     await expect(store.save()).resolves.toBe(false);
 
     expect(store.dirty).toBe(true);
-    expect(store.error).toEqual({ key: "errors.saveFailed", name: "report.pdf" });
+    expect(store.errors).toEqual([{ key: "errors.saveFailed", name: "report.pdf" }]);
     expect(store.savingName).toBeNull();
   });
 
@@ -538,7 +538,7 @@ describe("save", () => {
 
     await expect(store.save()).resolves.toBe(false);
 
-    expect(store.error).toEqual({ key: "errors.saveProtected" });
+    expect(store.errors).toEqual([{ key: "errors.saveProtected" }]);
     expect(writeFile).not.toHaveBeenCalled();
   });
 
@@ -596,7 +596,7 @@ describe("save as", () => {
     await expect(store.saveAs("/out/copy.pdf")).resolves.toBe(false);
 
     expect(store.filePath).toBe("/docs/report.pdf");
-    expect(store.error).toEqual({ key: "errors.saveFailed", name: "copy.pdf" });
+    expect(store.errors).toEqual([{ key: "errors.saveFailed", name: "copy.pdf" }]);
   });
 });
 
@@ -757,7 +757,11 @@ describe("add files", () => {
     await store.addFiles(["/in/photo.heic", "/in/good.pdf", "/in/broken.png"]);
 
     expect(describePages(store)).toEqual(["report.pdf:1", "good.pdf:1"]);
-    expect(store.error).toEqual({ key: "errors.addFailed", name: "broken.png, photo.heic" });
+    // One entry per file, each with its own reason, in file-name order.
+    expect(store.errors).toEqual([
+      { key: "errors.file.damagedImage", name: "broken.png" },
+      { key: "errors.file.unsupported", name: "photo.heic" },
+    ]);
     // The unsupported file was not even read.
     expect(readFile).not.toHaveBeenCalledWith("/in/photo.heic");
   });
@@ -771,7 +775,7 @@ describe("add files", () => {
     expect(store.pages).toHaveLength(2);
     expect(store.canUndo).toBe(false);
     expect(store.dirty).toBe(false);
-    expect(store.error).toEqual({ key: "errors.addFailed", name: "notes.txt" });
+    expect(store.errors).toEqual([{ key: "errors.file.unsupported", name: "notes.txt" }]);
   });
 
   it("is one undo step, and redo brings the pages back", async () => {
@@ -972,7 +976,7 @@ describe("new document from files", () => {
     expect(order()).toEqual([1, 2, 3]);
     expect(store.filePath).toBe("/docs/report.pdf");
     expect(store.dirty).toBe(false);
-    expect(store.error).toEqual({ key: "errors.addFailed", name: "notes.txt" });
+    expect(store.errors).toEqual([{ key: "errors.file.unsupported", name: "notes.txt" }]);
     expect(releaseSource).not.toHaveBeenCalled();
   });
 
@@ -982,7 +986,7 @@ describe("new document from files", () => {
     await store.newFromFiles(["/in/photo.heic", "/in/a.pdf"]);
 
     expect(describePages(store)).toEqual(["a.pdf:1"]);
-    expect(store.error).toEqual({ key: "errors.addFailed", name: "photo.heic" });
+    expect(store.errors).toEqual([{ key: "errors.file.unsupported", name: "photo.heic" }]);
   });
 
   it("gives way to a document opened after it started", async () => {
@@ -998,5 +1002,79 @@ describe("new document from files", () => {
     expect(describePages(store)).toEqual(["later.pdf:1"]);
     expect(store.filePath).toBe("/docs/later.pdf");
     expect(store.openingName).toBeNull();
+  });
+});
+
+describe("file problems", () => {
+  it.each([
+    ["password", "errors.file.password"],
+    ["protected", "errors.file.protected"],
+    ["damaged", "errors.file.damaged"],
+  ] as const)("reports a PDF that is %s with its own message", async (problem, key) => {
+    vi.mocked(loadPdf).mockRejectedValue(new FileProblemError(problem));
+    const store = useDocumentStore();
+
+    await store.openPdf("/docs/secret.pdf");
+
+    expect(store.errors).toEqual([{ key, name: "secret.pdf" }]);
+    expect(store.hasDocument).toBe(false);
+  });
+
+  it("reports an unexpected failure with the general message", async () => {
+    vi.mocked(loadPdf).mockRejectedValue(new Error("worker crashed"));
+    const store = useDocumentStore();
+
+    await store.openPdf("/docs/odd.pdf");
+
+    expect(store.errors).toEqual([{ key: "errors.file.failed", name: "odd.pdf" }]);
+  });
+
+  it("refuses to open a file that is not a PDF as the document", async () => {
+    const store = useDocumentStore();
+
+    await store.openPdf("/docs/photo.jpg");
+
+    // Otherwise Save would write a PDF over the picture.
+    expect(store.filePath).toBeNull();
+    expect(store.hasDocument).toBe(false);
+    expect(readFile).not.toHaveBeenCalled();
+    expect(store.errors).toEqual([{ key: "errors.file.unsupported", name: "photo.jpg" }]);
+  });
+
+  it("gives each file that could not be added its own reason and adds the rest", async () => {
+    vi.mocked(readFile).mockImplementation(async (path) => {
+      if (path.endsWith("gone.pdf")) throw "No such file or directory";
+      return new ArrayBuffer(8);
+    });
+    let lastLoaded = 0;
+    vi.mocked(loadPdf).mockImplementation(async () => {
+      // Files load in name order: a-locked.pdf first, then b-good.pdf.
+      if (++lastLoaded === 1) throw new FileProblemError("password");
+      return fakePdf(2);
+    });
+    const store = useDocumentStore();
+
+    await store.addFiles(["/in/gone.pdf", "/in/b-good.pdf", "/in/a-locked.pdf", "/in/clip.mov"]);
+
+    expect(describePages(store)).toEqual(["b-good.pdf:1", "b-good.pdf:2"]);
+    expect(store.errors).toEqual([
+      { key: "errors.file.password", name: "a-locked.pdf" },
+      { key: "errors.file.unsupported", name: "clip.mov" },
+      { key: "errors.file.unreadable", name: "gone.pdf" },
+    ]);
+  });
+
+  it("clears earlier errors when the next file opens fine, and on request", async () => {
+    vi.mocked(loadPdf).mockRejectedValueOnce(new FileProblemError("damaged"));
+    const store = useDocumentStore();
+    await store.openPdf("/docs/broken.pdf");
+    expect(store.errors).toHaveLength(1);
+
+    await store.openPdf("/docs/good.pdf");
+    expect(store.errors).toEqual([]);
+
+    await store.addFiles(["/in/notes.txt"]);
+    store.clearErrors();
+    expect(store.errors).toEqual([]);
   });
 });

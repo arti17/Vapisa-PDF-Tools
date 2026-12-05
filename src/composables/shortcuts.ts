@@ -5,8 +5,8 @@ import { useDocumentStore } from "../stores/document";
 type EditAction =
   "delete" | "rotateLeft" | "rotateRight" | "undo" | "redo" | "selectAll" | "clearSelection";
 /** Shortcuts that need dialogs; whoever calls useShortcuts supplies the handlers. */
-type FileAction = "open" | "save" | "saveAs";
-export type ShortcutAction = EditAction | FileAction;
+type AppAction = "open" | "save" | "saveAs" | "about";
+export type ShortcutAction = EditAction | AppAction;
 
 type KeyInfo = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
 
@@ -20,6 +20,7 @@ export function shortcutAction(event: KeyInfo, mac: boolean = isMac): ShortcutAc
   const anyModifier = event.ctrlKey || event.metaKey;
 
   if (!anyModifier && !event.shiftKey) {
+    if (event.key === "F1") return "about";
     if (event.key === "Delete" || event.key === "Backspace") return "delete";
     if (event.key === "Escape") return "clearSelection";
     return null;
@@ -54,31 +55,13 @@ export function shortcutAction(event: KeyInfo, mac: boolean = isMac): ShortcutAc
   }
 }
 
-const WINDOWS_LABELS: Partial<Record<ShortcutAction, string>> = {
-  open: "Ctrl+O",
-  save: "Ctrl+S",
-  saveAs: "Ctrl+Shift+S",
-  delete: "Del",
-  rotateLeft: "Ctrl+L",
-  rotateRight: "Ctrl+R",
-  undo: "Ctrl+Z",
-  redo: "Ctrl+Y",
-};
-
-const MAC_LABELS: Partial<Record<ShortcutAction, string>> = {
-  open: "⌘O",
-  save: "⌘S",
-  saveAs: "⇧⌘S",
-  delete: "⌫",
-  rotateLeft: "⌘L",
-  rotateRight: "⌘R",
-  undo: "⌘Z",
-  redo: "⇧⌘Z",
-};
-
-/** Key combination to show in a tooltip, e.g. "Ctrl+Z". */
-export function shortcutLabel(action: ShortcutAction, mac: boolean = isMac): string {
-  return (mac ? MAC_LABELS : WINDOWS_LABELS)[action] ?? "";
+/**
+ * The i18n key of the key combination to show in a tooltip for an action,
+ * e.g. "shortcuts.windows.undo" ("Ctrl+Z"). The names of the keys are in
+ * en.json like every other string.
+ */
+export function shortcutLabelKey(action: ShortcutAction, mac: boolean = isMac): string {
+  return `shortcuts.${mac ? "mac" : "windows"}.${action}`;
 }
 
 function isTextInput(target: EventTarget | null): boolean {
@@ -89,11 +72,11 @@ function isTextInput(target: EventTarget | null): boolean {
 }
 
 /** Handles the keyboard shortcuts while the component is mounted. */
-export function useShortcuts(fileActions: Record<FileAction, () => void>): void {
+export function useShortcuts(appActions: Record<AppAction, () => void>): void {
   const store = useDocumentStore();
 
   const run: Record<ShortcutAction, () => void> = {
-    ...fileActions,
+    ...appActions,
     delete: () => store.deleteSelected(),
     rotateLeft: () => store.rotateSelected("left"),
     rotateRight: () => store.rotateSelected("right"),
@@ -105,11 +88,14 @@ export function useShortcuts(fileActions: Record<FileAction, () => void>): void 
 
   function onKeydown(event: KeyboardEvent): void {
     if (isTextInput(event.target)) return;
+    // While a modal dialog (About) is open, keys belong to the dialog:
+    // Delete must not remove pages behind it.
+    if (document.querySelector("dialog[open]")) return;
     const action = shortcutAction(event);
     if (!action) return;
     // Also stops the webview's own handling: without this Ctrl+R reloads the
-    // page, Ctrl+A selects the interface text and Ctrl+S offers to save the
-    // page as HTML.
+    // page, Ctrl+A selects the interface text, Ctrl+S offers to save the
+    // page as HTML and F1 opens the browser's help.
     event.preventDefault();
     run[action]();
   }

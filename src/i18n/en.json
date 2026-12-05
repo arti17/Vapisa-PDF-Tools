@@ -17,11 +17,36 @@
     "delete": "Delete",
     "extract": "Extract",
     "extractHint": "Save the selected pages as a new PDF",
+    "about": "About",
     "withShortcut": "{label} ({shortcut})",
     "pageCount": "{count} page | {count} pages",
     "selected": "{count} selected",
     "opening": "Opening {name}...",
     "saving": "Saving {name}..."
+  },
+  "shortcuts": {
+    "windows": {
+      "open": "Ctrl+O",
+      "save": "Ctrl+S",
+      "saveAs": "Ctrl+Shift+S",
+      "undo": "Ctrl+Z",
+      "redo": "Ctrl+Y",
+      "rotateLeft": "Ctrl+L",
+      "rotateRight": "Ctrl+R",
+      "delete": "Del",
+      "about": "F1"
+    },
+    "mac": {
+      "open": "⌘O",
+      "save": "⌘S",
+      "saveAs": "⇧⌘S",
+      "undo": "⌘Z",
+      "redo": "⇧⌘Z",
+      "rotateLeft": "⌘L",
+      "rotateRight": "⌘R",
+      "delete": "⌫",
+      "about": "F1"
+    }
   },
   "empty": {
     "title": "Open a PDF to get started",
@@ -52,9 +77,25 @@
     "label": "Page {number}",
     "dragCount": "{count} pages"
   },
+  "about": {
+    "version": "Version {version}",
+    "description": "Page-level PDF editing: delete, extract, reorder and rotate pages, merge files, and turn images into a PDF.",
+    "privacy": "Everything happens on this computer. Your files are never uploaded anywhere.",
+    "limits": "Good to know: saving copies the pages into a new PDF. Bookmarks, form fields and links between pages are not kept.",
+    "credits": "Built with Tauri, Vue, PDF.js and pdf-lib.",
+    "close": "Close"
+  },
   "errors": {
-    "openFailed": "Could not open {name}",
-    "addFailed": "Could not add: {name}. Only PDF, JPG and PNG files are supported.",
+    "file": {
+      "password": "{name} needs a password to open. Password-protected files are not supported yet.",
+      "protected": "{name} is protected against changes, so it cannot be edited here.",
+      "damaged": "{name} is damaged or is not a PDF.",
+      "damagedImage": "{name} is damaged or is not a valid image.",
+      "unreadable": "{name} could not be read. It may have been moved or deleted, or access to it is denied.",
+      "unsupported": "{name} is not supported. Only PDF, JPG and PNG files can be used.",
+      "failed": "{name} could not be opened."
+    },
+    "more": "and {count} more file | and {count} more files",
     "saveFailed": "Could not save {name}. The file may be open in another program, or the folder may be read-only.",
     "saveProtected": "This PDF is password-protected, so it cannot be saved with changes",
     "dismiss": "Dismiss"

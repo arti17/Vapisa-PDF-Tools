@@ -1,11 +1,17 @@
 // Thin wrappers over Tauri APIs. Components and stores import from here, so
 // the rest of the frontend does not depend on Tauri directly and tests can
 // mock this one module.
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message, open, save } from "@tauri-apps/plugin-dialog";
+
+/** The app version from tauri.conf.json, e.g. "0.1.0". */
+export function appVersion(): Promise<string> {
+  return getVersion();
+}
 
 /** Reads a file through the Rust `read_file` command. Bytes arrive as binary, not JSON. */
 export function readFile(path: string): Promise<ArrayBuffer> {

@@ -16,6 +16,9 @@ src-tauri/target
 # LLVM profiling artifacts
 *.profraw
 
+# Private planning notes, kept only on the developer's machine
+PLAN.md
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import { shortcutLabel, type ShortcutAction } from "../composables/shortcuts";
+import { shortcutLabelKey, type ShortcutAction } from "../composables/shortcuts";
 import { useDocumentStore } from "../stores/document";
 
-defineEmits<{ open: []; addFiles: []; save: []; saveAs: []; extract: [] }>();
+defineEmits<{ open: []; addFiles: []; save: []; saveAs: []; extract: []; about: [] }>();
 
 const { t } = useI18n();
 const store = useDocumentStore();
 
 /** Tooltip text: the action name followed by its key combination. */
 function tooltip(label: string, action: ShortcutAction): string {
-  return t("toolbar.withShortcut", { label, shortcut: shortcutLabel(action) });
+  return t("toolbar.withShortcut", { label, shortcut: t(shortcutLabelKey(action)) });
 }
 </script>
 
@@ -127,6 +127,15 @@ function tooltip(label: string, action: ShortcutAction): string {
         {{ t("toolbar.selected", { count: store.selectedCount }) }}
       </span>
     </template>
+
+    <button
+      class="toolbar__button toolbar__button--last"
+      type="button"
+      :title="tooltip(t('toolbar.about'), 'about')"
+      @click="$emit('about')"
+    >
+      {{ t("toolbar.about") }}
+    </button>
   </header>
 </template>
 
@@ -191,5 +200,10 @@ function tooltip(label: string, action: ShortcutAction): string {
 .toolbar__status {
   flex-shrink: 0;
   color: #555;
+}
+
+/* Pushed to the right edge of the toolbar. */
+.toolbar__button--last {
+  margin-left: auto;
 }
 </style>

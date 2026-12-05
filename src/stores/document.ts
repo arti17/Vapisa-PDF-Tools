@@ -2,15 +2,16 @@ import { defineStore } from "pinia";
 import { computed, markRaw, ref, shallowRef } from "vue";
 import { readFile, writeFile } from "../ipc";
 import { buildPdf, ProtectedPdfError } from "../pdf/build";
+import { fileProblemOf, FileProblemError, type FileProblem } from "../pdf/errors";
 import { imageKindOf, imageToPdf } from "../pdf/images";
-import { closePdf, loadPdf, releaseSource } from "../pdf/render";
+import { loadPdf, releaseSource } from "../pdf/render";
 import { pageKey, type PageRef, type Rotation, type Source } from "../pdf/types";
 
-/** An error to show to the user: an i18n key plus its parameters. */
-export interface DocumentError {
-  key: "errors.openFailed" | "errors.addFailed" | "errors.saveFailed" | "errors.saveProtected";
-  name?: string;
-}
+/** An error to show to the user: an i18n key plus the file it is about. */
+export type DocumentError =
+  | { key: `errors.file.${FileProblem}`; name: string }
+  | { key: "errors.saveFailed"; name: string }
+  | { key: "errors.saveProtected" };
 
 /** How a click on a page changes the selection. */
 export interface ClickModifiers {
@@ -55,7 +56,8 @@ export const useDocumentStore = defineStore("document", () => {
   const openingName = ref<string | null>(null);
   /** Name of the file being written, or null when idle. */
   const savingName = ref<string | null>(null);
-  const error = ref<DocumentError | null>(null);
+  /** Problems to show to the user, one per file. Empty when all is well. */
+  const errors = ref<DocumentError[]>([]);
 
   // Undo/redo: snapshots of `pages` before (past) and after (future) the
   // current state. The newest snapshot is at the end of `past` and at the
@@ -99,33 +101,21 @@ export const useDocumentStore = defineStore("document", () => {
     const openId = ++lastOpenId;
     const name = baseName(path);
     openingName.value = name;
-    error.value = null;
+    errors.value = [];
 
     try {
-      const bytes = await readFile(path);
-      const { doc, pageCount, firstPageSize } = await loadPdf(bytes);
+      // Only a PDF may become the document's own file: Save writes back to
+      // that path, and must never overwrite a picture with a PDF.
+      if (!isPdfPath(path)) throw new FileProblemError("unsupported");
+      const source = await loadSource(path);
       if (openId !== lastOpenId) {
-        closePdf(doc);
+        releaseSource(source);
         return;
       }
 
-      const source: Source = markRaw({
-        id: crypto.randomUUID(),
-        path,
-        bytes,
-        pdfjsDoc: doc,
-        kind: "pdf",
-        pageCount,
-        firstPageSize,
-      });
-
       const previousSources = sources.value;
       sources.value = new Map([[source.id, source]]);
-      pages.value = Array.from({ length: pageCount }, (_, pageIndex) => ({
-        sourceId: source.id,
-        pageIndex,
-        rotation: 0,
-      }));
+      pages.value = pagesOf([source]);
       filePath.value = path;
       savedPages.value = pages.value;
       past.value = [];
@@ -135,19 +125,37 @@ export const useDocumentStore = defineStore("document", () => {
       for (const previous of previousSources.values()) releaseSource(previous);
     } catch (cause) {
       console.error(`Failed to open ${path}`, cause);
-      if (openId === lastOpenId) error.value = { key: "errors.openFailed", name };
+      if (openId === lastOpenId) {
+        errors.value = [{ key: `errors.file.${fileProblemOf(cause)}`, name }];
+      }
     } finally {
       if (openId === lastOpenId) openingName.value = null;
     }
   }
 
-  /** Reads one file as a source. Images are wrapped in a one-page PDF first. */
+  /**
+   * Reads one file as a source. Images are wrapped in a one-page PDF first.
+   * Rejects with a FileProblemError that says what is wrong with the file.
+   */
   async function loadSource(path: string): Promise<Source> {
     const imageKind = imageKindOf(path);
-    if (!imageKind && !isPdfPath(path)) throw new Error("Unsupported file type");
+    if (!imageKind && !isPdfPath(path)) throw new FileProblemError("unsupported");
 
-    const fileBytes = await readFile(path);
-    const bytes = imageKind ? await imageToPdf(fileBytes, imageKind) : fileBytes;
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await readFile(path);
+    } catch (cause) {
+      throw new FileProblemError("unreadable", cause);
+    }
+    if (imageKind) {
+      try {
+        bytes = await imageToPdf(bytes, imageKind);
+      } catch (cause) {
+        throw new FileProblemError("damagedImage", cause);
+      }
+    }
+
+    // loadPdf rejects with a FileProblemError of its own.
     const { doc, pageCount, firstPageSize } = await loadPdf(bytes);
     return markRaw({
       id: crypto.randomUUID(),
@@ -162,13 +170,13 @@ export const useDocumentStore = defineStore("document", () => {
 
   /**
    * Loads files as sources, in file-name order. Files that cannot be loaded
-   * are reported through `error` and skipped. Resolves to null if another
+   * are reported through `errors` and skipped. Resolves to null if another
    * document was opened meanwhile; the loaded files are dropped then.
    */
   async function loadSources(paths: string[], openId: number): Promise<Source[] | null> {
-    error.value = null;
+    errors.value = [];
     const loaded: Source[] = [];
-    const failed: string[] = [];
+    const failed: DocumentError[] = [];
     const sorted = [...paths].sort((a, b) => byName.compare(baseName(a), baseName(b)));
     try {
       for (const path of sorted) {
@@ -177,7 +185,7 @@ export const useDocumentStore = defineStore("document", () => {
           loaded.push(await loadSource(path));
         } catch (cause) {
           console.error(`Failed to add ${path}`, cause);
-          failed.push(baseName(path));
+          failed.push({ key: `errors.file.${fileProblemOf(cause)}`, name: baseName(path) });
         }
       }
     } finally {
@@ -188,7 +196,7 @@ export const useDocumentStore = defineStore("document", () => {
       for (const source of loaded) releaseSource(source);
       return null;
     }
-    if (failed.length > 0) error.value = { key: "errors.addFailed", name: failed.join(", ") };
+    errors.value = failed;
     return loaded;
   }
 
@@ -252,8 +260,8 @@ export const useDocumentStore = defineStore("document", () => {
     for (const previous of previousSources.values()) releaseSource(previous);
   }
 
-  function clearError(): void {
-    error.value = null;
+  function clearErrors(): void {
+    errors.value = [];
   }
 
   // --- Saving ---
@@ -263,17 +271,18 @@ export const useDocumentStore = defineStore("document", () => {
     if (savingName.value !== null) return false;
     const name = baseName(path);
     savingName.value = name;
-    error.value = null;
+    errors.value = [];
 
     try {
       await writeFile(path, await buildPdf(pagesToWrite, sources.value));
       return true;
     } catch (cause) {
       console.error(`Failed to save ${path}`, cause);
-      error.value =
+      errors.value = [
         cause instanceof ProtectedPdfError
           ? { key: "errors.saveProtected" }
-          : { key: "errors.saveFailed", name };
+          : { key: "errors.saveFailed", name },
+      ];
       return false;
     } finally {
       savingName.value = null;
@@ -442,11 +451,11 @@ export const useDocumentStore = defineStore("document", () => {
     dirty,
     openingName,
     savingName,
-    error,
+    errors,
     openPdf,
     addFiles,
     newFromFiles,
-    clearError,
+    clearErrors,
     canSave,
     canSaveAs,
     canExtract,

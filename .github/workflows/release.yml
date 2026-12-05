@@ -1,0 +1,61 @@
+# Builds the Windows installer when a version tag is pushed and attaches it
+# to a draft GitHub release. Publish the draft by hand after checking it.
+#
+# To release version 1.2.3:
+#   1. set "version": "1.2.3" in src-tauri/tauri.conf.json and commit
+#   2. git tag v1.2.3 && git push origin v1.2.3
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  # Needed to create the release and upload the installer.
+  contents: write
+
+jobs:
+  release:
+    name: Windows installer (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # The installer takes its version from tauri.conf.json, not from the
+      # tag, so a tag that does not match would produce a mislabeled release.
+      - name: Check that the tag matches the app version
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:TAG -ne "v$version") {
+            Write-Error "Tag $env:TAG does not match version $version in src-tauri/tauri.conf.json"
+            exit 1
+          }
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test
+
+      # Runs `tauri build` (NSIS installer, see src-tauri/tauri.windows.conf.json)
+      # and uploads the result to the release for this tag.
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Vapisa PDF Tools ${{ github.ref_name }}
+          releaseDraft: true
+          prerelease: false

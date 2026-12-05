@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, watchEffect } from "vue";
+import { onBeforeUnmount, onMounted, ref, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
+import AboutDialog from "./components/AboutDialog.vue";
 import DropZone from "./components/DropZone.vue";
 import PageGrid from "./components/PageGrid.vue";
 import Toolbar from "./components/Toolbar.vue";
@@ -13,7 +14,16 @@ import { useDocumentStore } from "./stores/document";
 const { t } = useI18n();
 const store = useDocumentStore();
 const files = useFileActions();
-useShortcuts({ open: files.open, save: files.save, saveAs: files.saveAs });
+const aboutOpen = ref(false);
+useShortcuts({
+  open: files.open,
+  save: files.save,
+  saveAs: files.saveAs,
+  about: () => (aboutOpen.value = true),
+});
+
+/** The banner lists a few problem files by name and counts the rest. */
+const MAX_ERRORS_SHOWN = 4;
 useLaunchFiles(files.openLaunch);
 
 // The window title shows the file name, with "*" while there are unsaved changes.
@@ -51,11 +61,19 @@ onBeforeUnmount(() => {
       @save="files.save()"
       @save-as="files.saveAs()"
       @extract="files.extract()"
+      @about="aboutOpen = true"
     />
 
-    <div v-if="store.error" class="app__error" role="alert">
-      <span>{{ t(store.error.key, { name: store.error.name }) }}</span>
-      <button class="app__error-dismiss" type="button" @click="store.clearError()">
+    <div v-if="store.errors.length > 0" class="app__error" role="alert">
+      <ul class="app__error-list">
+        <li v-for="(error, index) in store.errors.slice(0, MAX_ERRORS_SHOWN)" :key="index">
+          {{ t(error.key, "name" in error ? { name: error.name } : {}) }}
+        </li>
+        <li v-if="store.errors.length > MAX_ERRORS_SHOWN">
+          {{ t("errors.more", store.errors.length - MAX_ERRORS_SHOWN) }}
+        </li>
+      </ul>
+      <button class="app__error-dismiss" type="button" @click="store.clearErrors()">
         {{ t("errors.dismiss") }}
       </button>
     </div>
@@ -74,6 +92,7 @@ onBeforeUnmount(() => {
     </main>
 
     <DropZone @drop="files.openDropped($event)" />
+    <AboutDialog :open="aboutOpen" @close="aboutOpen = false" />
   </div>
 </template>
 
@@ -116,7 +135,15 @@ body,
   border-bottom: 1px solid #f3bcbc;
 }
 
+.app__error-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .app__error-dismiss {
+  flex-shrink: 0;
+  align-self: flex-start;
   padding: 2px 10px;
   border: 1px solid currentColor;
   border-radius: 4px;

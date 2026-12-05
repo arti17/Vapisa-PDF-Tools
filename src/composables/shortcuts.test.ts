@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { shortcutAction, shortcutLabel } from "./shortcuts";
+import en from "../i18n/en.json";
+import { shortcutAction, shortcutLabelKey, type ShortcutAction } from "./shortcuts";
 
 /** A key press; only the given fields differ from "no modifiers". */
 function press(fields: {
@@ -39,6 +40,7 @@ describe("shortcutAction on Windows", () => {
     expect(action({ key: "Delete", code: "Delete" })).toBe("delete");
     expect(action({ key: "Backspace", code: "Backspace" })).toBe("delete");
     expect(action({ key: "Escape", code: "Escape" })).toBe("clearSelection");
+    expect(action({ key: "F1", code: "F1" })).toBe("about");
   });
 
   it("works with a non-Latin keyboard layout", () => {
@@ -69,10 +71,28 @@ describe("shortcutAction on macOS", () => {
   });
 });
 
-describe("shortcutLabel", () => {
-  it("names the keys for each platform", () => {
-    expect(shortcutLabel("undo", false)).toBe("Ctrl+Z");
-    expect(shortcutLabel("delete", false)).toBe("Del");
-    expect(shortcutLabel("undo", true)).toBe("⌘Z");
+describe("shortcutLabelKey", () => {
+  it("points at the key names for each platform", () => {
+    expect(shortcutLabelKey("undo", false)).toBe("shortcuts.windows.undo");
+    expect(shortcutLabelKey("undo", true)).toBe("shortcuts.mac.undo");
+  });
+
+  it("has a label in en.json for every action shown in a tooltip, on both platforms", () => {
+    const shown: ShortcutAction[] = [
+      "open",
+      "save",
+      "saveAs",
+      "undo",
+      "redo",
+      "rotateLeft",
+      "rotateRight",
+      "delete",
+      "about",
+    ];
+    for (const action of shown) {
+      expect(en.shortcuts.windows).toHaveProperty(action);
+      expect(en.shortcuts.mac).toHaveProperty(action);
+    }
+    expect(en.shortcuts.windows.undo).toBe("Ctrl+Z");
   });
 });

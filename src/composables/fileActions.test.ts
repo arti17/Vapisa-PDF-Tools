@@ -25,7 +25,7 @@ vi.mock("../ipc", () => ({
   pickSavePath: vi.fn(),
   askUnsavedChanges: vi.fn(),
 }));
-vi.mock("../pdf/render", () => ({ closePdf: vi.fn(), loadPdf: vi.fn(), releaseSource: vi.fn() }));
+vi.mock("../pdf/render", () => ({ loadPdf: vi.fn(), releaseSource: vi.fn() }));
 vi.mock("../pdf/images", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pdf/images")>()),
   imageToPdf: vi.fn(async () => new ArrayBuffer(16)),
@@ -169,7 +169,7 @@ describe("confirmDiscard", () => {
     await expect(actions.confirmDiscard()).resolves.toBe(false);
 
     expect(store.dirty).toBe(true);
-    expect(store.error?.key).toBe("errors.saveFailed");
+    expect(store.errors).toEqual([{ key: "errors.saveFailed", name: "report.pdf" }]);
   });
 
   it("refuses a second request while the question is on screen", async () => {
@@ -246,7 +246,7 @@ describe("dropped files", () => {
 
     await actions.openDropped(["C:\\docs\\notes.txt"]);
 
-    expect(store.error).toEqual({ key: "errors.addFailed", name: "notes.txt" });
+    expect(store.errors).toEqual([{ key: "errors.file.unsupported", name: "notes.txt" }]);
     expect(store.pages).toHaveLength(3);
   });
 });
