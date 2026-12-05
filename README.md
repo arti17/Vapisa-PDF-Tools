@@ -53,9 +53,12 @@ choosing Merge into PDF or Images to PDF opens them as one new document.
 
 ## Install
 
-No release has been published yet. Until then, build the installer from source as described
-below. Once releases exist, the installer will be on the
-[Releases](https://github.com/arti17/Vapisa-PDF-Tools/releases) page.
+Download the latest `..._x64-setup.exe` from the
+[Releases](https://github.com/arti17/Vapisa-PDF-Tools/releases/latest) page and run it. The app
+installs for the current user and does not need administrator rights.
+
+The app checks for a new version when it starts and offers to update itself. You can also check
+by hand in the About window (F1).
 
 The installer is not code-signed, so Windows SmartScreen shows a warning the first time:
 choose "More info", then "Run anyway".
