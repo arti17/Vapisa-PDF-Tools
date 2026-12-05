@@ -1,6 +1,6 @@
 [package]
 name = "vapisa-pdf-tools"
-version = "0.1.0"
+version = "0.1.1"
 description = "Page-level PDF editing for Windows"
 authors = ["Vapisa"]
 edition = "2024"
