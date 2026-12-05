@@ -83,7 +83,20 @@
     "privacy": "Everything happens on this computer. Your files are never uploaded anywhere.",
     "limits": "Good to know: saving copies the pages into a new PDF. Bookmarks, form fields and links between pages are not kept.",
     "credits": "Built with Tauri, Vue, PDF.js and pdf-lib.",
+    "checkUpdates": "Check for updates",
+    "checking": "Checking for updates...",
+    "upToDate": "You have the latest version.",
+    "checkFailed": "Could not check for updates. Check your internet connection and try again.",
     "close": "Close"
+  },
+  "update": {
+    "available": "Version {version} is available.",
+    "install": "Update and restart",
+    "later": "Later",
+    "retry": "Try again",
+    "downloading": "Downloading the update...",
+    "downloadingPercent": "Downloading the update... {percent}%",
+    "installFailed": "The update could not be installed. Try again later."
   },
   "errors": {
     "file": {

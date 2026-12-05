@@ -9,6 +9,8 @@ import en from "./i18n/en.json";
 // Neither Tauri nor pdf.js is available in jsdom.
 vi.mock("./ipc", () => ({
   appVersion: vi.fn(async () => "1.2.3"),
+  checkForUpdate: vi.fn(async () => null),
+  restartApp: vi.fn(),
   readFile: vi.fn(),
   writeFile: vi.fn(),
   pickPdfFile: vi.fn(),

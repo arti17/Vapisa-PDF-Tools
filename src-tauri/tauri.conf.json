@@ -34,5 +34,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE1NTJGRTBERjdCODhEMTkKUldRWmpiajNEZjVTcFZndTdjUUxFZStNck5Vc1l1Q3JPWDZUWXg1UHF3QlF0aEZjZGwxWm9mREUK",
+      "endpoints": [
+        "https://github.com/arti17/Vapisa-PDF-Tools/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

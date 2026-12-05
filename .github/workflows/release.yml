@@ -1,8 +1,11 @@
 # Builds the Windows installer when a version tag is pushed and attaches it
-# to a draft GitHub release. Publish the draft by hand after checking it.
+# to a draft GitHub release, together with latest.json for the updater.
+# Publish the draft by hand after checking it: installed copies see the new
+# version only once the release is published.
 #
 # To release version 1.2.3:
-#   1. set "version": "1.2.3" in src-tauri/tauri.conf.json and commit
+#   1. set "version": "1.2.3" in src-tauri/tauri.conf.json (and keep
+#      package.json and src-tauri/Cargo.toml in step) and commit
 #   2. git tag v1.2.3 && git push origin v1.2.3
 name: Release
 
@@ -54,6 +57,11 @@ jobs:
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The updater key: the build signs the installer with it, and
+          # installed copies accept an update only if the signature matches
+          # the public key in src-tauri/tauri.conf.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Vapisa PDF Tools ${{ github.ref_name }}

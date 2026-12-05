@@ -7,6 +7,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message, open, save } from "@tauri-apps/plugin-dialog";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check } from "@tauri-apps/plugin-updater";
 
 /** The app version from tauri.conf.json, e.g. "0.1.0". */
 export function appVersion(): Promise<string> {
@@ -128,4 +130,48 @@ export function startupFiles(): Promise<Launch[]> {
  */
 export function onFilesOpened(handler: () => void): Promise<() => void> {
   return listen("files-opened", () => handler());
+}
+
+/** A newer version of the app that is ready to be downloaded. */
+export interface AvailableUpdate {
+  version: string;
+  /**
+   * Downloads the update and runs its installer. `onProgress` receives the
+   * downloaded share from 0 to 1, or null while the total size is unknown.
+   */
+  install(onProgress: (fraction: number | null) => void): Promise<void>;
+}
+
+/**
+ * Asks the update server whether a newer version exists. Resolves to null
+ * when the app is up to date; rejects when the check itself fails (no
+ * network, no update published for this platform).
+ */
+export async function checkForUpdate(): Promise<AvailableUpdate | null> {
+  const update = await check();
+  if (!update) return null;
+
+  return {
+    version: update.version,
+    async install(onProgress) {
+      let total: number | undefined;
+      let received = 0;
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength;
+          onProgress(total ? 0 : null);
+        } else if (event.event === "Progress") {
+          received += event.data.chunkLength;
+          onProgress(total ? Math.min(received / total, 1) : null);
+        } else {
+          onProgress(1);
+        }
+      });
+    },
+  };
+}
+
+/** Starts the app again after an update. On Windows the installer has already closed it. */
+export function restartApp(): Promise<void> {
+  return relaunch();
 }

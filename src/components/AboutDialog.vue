@@ -3,11 +3,13 @@ import { onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import logoUrl from "../../assets/vapisa-logo.png";
 import { appVersion } from "../ipc";
+import { useUpdateStore } from "../stores/update";
 
 const props = defineProps<{ open: boolean }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; install: [] }>();
 
 const { t } = useI18n();
+const updates = useUpdateStore();
 const dialog = ref<HTMLDialogElement>();
 const version = ref("");
 
@@ -40,6 +42,40 @@ watch(
     <p class="about__text">{{ t("about.privacy") }}</p>
     <p class="about__text about__text--note">{{ t("about.limits") }}</p>
     <p class="about__credits">{{ t("about.credits") }}</p>
+
+    <div class="about__update" aria-live="polite">
+      <p v-if="updates.status === 'checking'" class="about__update-text">
+        {{ t("about.checking") }}
+      </p>
+      <p v-else-if="updates.status === 'upToDate'" class="about__update-text">
+        {{ t("about.upToDate") }}
+      </p>
+      <p v-else-if="updates.status === 'checkFailed'" class="about__update-text">
+        {{ t("about.checkFailed") }}
+      </p>
+      <p v-else-if="updates.status === 'installFailed'" class="about__update-text">
+        {{ t("update.installFailed") }}
+      </p>
+      <p v-else-if="updates.status === 'downloading'" class="about__update-text">
+        {{ t("update.downloading") }}
+      </p>
+      <template v-else-if="updates.status === 'available'">
+        <p class="about__update-text">{{ t("update.available", { version: updates.version }) }}</p>
+        <button class="about__link" type="button" @click="emit('install')">
+          {{ t("update.install") }}
+        </button>
+      </template>
+
+      <button
+        v-if="updates.status !== 'available' && updates.status !== 'downloading'"
+        class="about__link"
+        type="button"
+        :disabled="updates.status === 'checking'"
+        @click="updates.check()"
+      >
+        {{ t("about.checkUpdates") }}
+      </button>
+    </div>
 
     <button class="about__close" type="button" autofocus @click="dialog?.close()">
       {{ t("about.close") }}
@@ -100,6 +136,31 @@ watch(
   margin: 14px 0 0;
   font-size: 12px;
   color: #666;
+}
+
+.about__update {
+  margin-top: 14px;
+  min-height: 44px;
+}
+
+.about__update-text {
+  margin: 0 0 4px;
+  color: #333;
+}
+
+.about__link {
+  padding: 4px 12px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  font: inherit;
+  color: #111;
+  background: #fff;
+  cursor: pointer;
+}
+
+.about__link:disabled {
+  color: #999;
+  cursor: default;
 }
 
 .about__close {

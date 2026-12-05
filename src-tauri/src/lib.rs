@@ -68,6 +68,16 @@ pub fn run() {
         // Native "Open file" / "Save file" dialogs, called from the frontend
         // through @tauri-apps/plugin-dialog.
         .plugin(tauri_plugin_dialog::init())
+        // Updates: checks the address from tauri.conf.json (plugins.updater)
+        // for a newer version, downloads its installer and verifies the
+        // signature against the public key from the same config before
+        // running it. All of it is driven from the frontend
+        // (@tauri-apps/plugin-updater); nothing is installed on its own.
+        // `Builder::new().build()` is the builder pattern again: this plugin
+        // has options, so it is built instead of created with `init()`.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        // Lets the frontend restart the app after an update was installed.
+        .plugin(tauri_plugin_process::init())
         // Hands `pending` over to Tauri, which keeps it for the lifetime of
         // the app. Commands and `app.state()` reach it by its type.
         .manage(pending)

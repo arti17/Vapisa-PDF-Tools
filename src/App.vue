@@ -5,11 +5,13 @@ import AboutDialog from "./components/AboutDialog.vue";
 import DropZone from "./components/DropZone.vue";
 import PageGrid from "./components/PageGrid.vue";
 import Toolbar from "./components/Toolbar.vue";
+import UpdateBanner from "./components/UpdateBanner.vue";
 import { useFileActions } from "./composables/fileActions";
 import { useLaunchFiles } from "./composables/launch";
 import { useShortcuts } from "./composables/shortcuts";
 import { onCloseRequested, setWindowTitle } from "./ipc";
 import { useDocumentStore } from "./stores/document";
+import { useUpdateStore } from "./stores/update";
 
 const { t } = useI18n();
 const store = useDocumentStore();
@@ -21,6 +23,16 @@ useShortcuts({
   saveAs: files.saveAs,
   about: () => (aboutOpen.value = true),
 });
+
+// Updates: looked for shortly after startup, installed only from a button.
+// Installing closes the app, so it asks about unsaved changes first.
+const updates = useUpdateStore();
+const UPDATE_CHECK_DELAY_MS = 3000;
+let updateCheckTimer: ReturnType<typeof setTimeout> | undefined;
+
+function installUpdate(): void {
+  void updates.install(files.confirmDiscard);
+}
 
 /** The banner lists a few problem files by name and counts the rest. */
 const MAX_ERRORS_SHOWN = 4;
@@ -42,6 +54,14 @@ let stopCloseListener: (() => void) | null = null;
 let unmounted = false;
 
 onMounted(async () => {
+  // Not in development: there is no published update for a dev build.
+  if (!import.meta.env.DEV) {
+    updateCheckTimer = setTimeout(
+      () => void updates.check({ background: true }),
+      UPDATE_CHECK_DELAY_MS,
+    );
+  }
+
   const stop = await onCloseRequested(files.confirmDiscard);
   if (unmounted) stop();
   else stopCloseListener = stop;
@@ -49,6 +69,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   unmounted = true;
+  clearTimeout(updateCheckTimer);
   stopCloseListener?.();
 });
 </script>
@@ -63,6 +84,8 @@ onBeforeUnmount(() => {
       @extract="files.extract()"
       @about="aboutOpen = true"
     />
+
+    <UpdateBanner @install="installUpdate" />
 
     <div v-if="store.errors.length > 0" class="app__error" role="alert">
       <ul class="app__error-list">
@@ -92,7 +115,7 @@ onBeforeUnmount(() => {
     </main>
 
     <DropZone @drop="files.openDropped($event)" />
-    <AboutDialog :open="aboutOpen" @close="aboutOpen = false" />
+    <AboutDialog :open="aboutOpen" @close="aboutOpen = false" @install="installUpdate" />
   </div>
 </template>
 
