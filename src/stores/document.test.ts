@@ -179,6 +179,31 @@ async function openDocument(pageCount: number) {
 }
 
 describe("selection", () => {
+  it("focuses the page clicked last, also at the far end of a range", async () => {
+    const { store, key } = await openDocument(8);
+    expect(store.focusedKey).toBeNull();
+
+    store.clickPage(key(3));
+    expect(store.focusedKey).toBe(key(3));
+
+    store.clickPage(key(6), { range: true });
+    expect(store.focusedKey).toBe(key(6));
+  });
+
+  it("focuses the first selected page when the last clicked one is not selected", async () => {
+    const { store, key } = await openDocument(8);
+
+    store.clickPage(key(2));
+    store.clickPage(key(5), { toggle: true });
+    // Ctrl+click on a selected page takes it out of the selection.
+    store.clickPage(key(5), { toggle: true });
+    expect(store.focusedKey).toBe(key(2));
+
+    store.selectAll();
+    store.deleteSelected();
+    expect(store.focusedKey).toBeNull();
+  });
+
   it("selects a single page on a plain click", async () => {
     const { store, key, selected } = await openDocument(5);
 

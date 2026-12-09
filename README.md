@@ -10,6 +10,9 @@ Everything happens on your computer. Files are never uploaded anywhere.
 
 - Open a PDF with the Open button, by dropping it into the window, or from Explorer
 - Page thumbnails with selection: click, Ctrl+click, Shift+click, Ctrl+A
+- Adjustable thumbnail size
+- Large page preview with zoom: double-click a page or press Space
+- Right-click menu on pages
 - Delete and rotate the selected pages
 - Reorder pages by dragging, one page or a whole selection at once
 - Add other PDFs and JPG/PNG images after the selected page or at the end
@@ -42,7 +45,11 @@ choosing Merge into PDF or Images to PDF opens them as one new document.
 | Delete pages        | Del                   |
 | Select all          | Ctrl+A                |
 | Clear selection     | Esc                   |
+| Preview a page      | Space or double-click |
 | About               | F1                    |
+
+In the preview: Left / Right change the page, Ctrl+wheel and Ctrl+Plus / Ctrl+Minus zoom,
+Ctrl+0 fits the page, Esc or Space closes.
 
 ## Good to know
 
@@ -106,7 +113,7 @@ entries are in place; run it with `-Removed` after uninstalling to check that no
 
 ```
 src/                 Vue app
-  components/        toolbar, page grid, thumbnails, About window
+  components/        toolbar, page grid, thumbnails, preview, About window
   stores/            document state, selection, undo and redo
   pdf/               rendering, building PDFs, images to pages
   i18n/en.json       all interface text

@@ -4,6 +4,8 @@ import { useI18n } from "vue-i18n";
 import AboutDialog from "./components/AboutDialog.vue";
 import DropZone from "./components/DropZone.vue";
 import PageGrid from "./components/PageGrid.vue";
+import PagePreview from "./components/PagePreview.vue";
+import StatusBar from "./components/StatusBar.vue";
 import Toolbar from "./components/Toolbar.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
 import { useFileActions } from "./composables/fileActions";
@@ -12,9 +14,11 @@ import { useShortcuts } from "./composables/shortcuts";
 import { onCloseRequested, setWindowTitle } from "./ipc";
 import { useDocumentStore } from "./stores/document";
 import { useUpdateStore } from "./stores/update";
+import { useViewStore } from "./stores/view";
 
 const { t } = useI18n();
 const store = useDocumentStore();
+const view = useViewStore();
 const files = useFileActions();
 const aboutOpen = ref(false);
 useShortcuts({
@@ -49,6 +53,12 @@ watchEffect(() => {
   setWindowTitle(title).catch((error: unknown) => console.error("Failed to set title", error));
 });
 
+// The webview's own right-click menu (Back, Reload, Print) makes no sense in
+// an app. It stays in development, where it leads to the inspector.
+function blockContextMenu(event: MouseEvent): void {
+  event.preventDefault();
+}
+
 // Closing the window with unsaved changes asks first.
 let stopCloseListener: (() => void) | null = null;
 let unmounted = false;
@@ -56,6 +66,7 @@ let unmounted = false;
 onMounted(async () => {
   // Not in development: there is no published update for a dev build.
   if (!import.meta.env.DEV) {
+    window.addEventListener("contextmenu", blockContextMenu);
     updateCheckTimer = setTimeout(
       () => void updates.check({ background: true }),
       UPDATE_CHECK_DELAY_MS,
@@ -69,6 +80,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   unmounted = true;
+  window.removeEventListener("contextmenu", blockContextMenu);
   clearTimeout(updateCheckTimer);
   stopCloseListener?.();
 });
@@ -101,7 +113,11 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <PageGrid v-if="store.pages.length > 0" />
+    <div v-if="store.pages.length > 0" class="app__pages">
+      <PageGrid @extract="files.extract()" @add-files="files.addFiles()" />
+      <StatusBar />
+      <PagePreview v-if="view.previewKey !== null" />
+    </div>
     <main v-else-if="store.hasDocument" class="app__empty">
       <h1 class="app__empty-title">{{ t("empty.noPages") }}</h1>
       <p class="app__empty-hint">{{ t("empty.noPagesHint") }}</p>
@@ -143,6 +159,15 @@ body,
 <style scoped>
 .app {
   height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The grid with its status bar, and the large preview that covers both. */
+.app__pages {
+  position: relative;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }

@@ -1,9 +1,17 @@
 import { onBeforeUnmount, onMounted } from "vue";
 import { useDocumentStore } from "../stores/document";
+import { useViewStore } from "../stores/view";
 
 /** Shortcuts that edit the document; these are handled by the store. */
 type EditAction =
-  "delete" | "rotateLeft" | "rotateRight" | "undo" | "redo" | "selectAll" | "clearSelection";
+  | "delete"
+  | "rotateLeft"
+  | "rotateRight"
+  | "undo"
+  | "redo"
+  | "selectAll"
+  | "clearSelection"
+  | "preview";
 /** Shortcuts that need dialogs; whoever calls useShortcuts supplies the handlers. */
 type AppAction = "open" | "save" | "saveAs" | "about";
 export type ShortcutAction = EditAction | AppAction;
@@ -23,6 +31,7 @@ export function shortcutAction(event: KeyInfo, mac: boolean = isMac): ShortcutAc
     if (event.key === "F1") return "about";
     if (event.key === "Delete" || event.key === "Backspace") return "delete";
     if (event.key === "Escape") return "clearSelection";
+    if (event.code === "Space") return "preview";
     return null;
   }
   if (!primary) return null;
@@ -55,25 +64,54 @@ export function shortcutAction(event: KeyInfo, mac: boolean = isMac): ShortcutAc
   }
 }
 
+/** Keys of the large preview that are shown in its tooltips. */
+type PreviewKeyLabel =
+  "closePreview" | "previousPage" | "nextPage" | "zoomIn" | "zoomOut" | "fitPage";
+
 /**
  * The i18n key of the key combination to show in a tooltip for an action,
  * e.g. "shortcuts.windows.undo" ("Ctrl+Z"). The names of the keys are in
  * en.json like every other string.
  */
-export function shortcutLabelKey(action: ShortcutAction, mac: boolean = isMac): string {
+export function shortcutLabelKey(
+  action: ShortcutAction | PreviewKeyLabel,
+  mac: boolean = isMac,
+): string {
   return `shortcuts.${mac ? "mac" : "windows"}.${action}`;
 }
 
-function isTextInput(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
-  );
+/** Inputs that are not typed into; a shortcut pressed while one has focus still works. */
+const NON_TEXT_INPUT_TYPES = ["range", "checkbox", "radio", "button"];
+
+/** True if the key press is being typed into a field. */
+export function isTextInput(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPES.includes(target.type);
+  return target.isContentEditable || ["TEXTAREA", "SELECT"].includes(target.tagName);
 }
+
+/** True if Space pressed on this element already means "press it". */
+export function isPressable(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest("button, a[href], input") !== null;
+}
+
+/**
+ * What still works while the large preview covers the grid. The preview has
+ * its own keys (see previewKeys.ts); the rest would change pages the user
+ * cannot see.
+ */
+const ACTIONS_DURING_PREVIEW: ReadonlySet<ShortcutAction> = new Set([
+  "save",
+  "saveAs",
+  "undo",
+  "redo",
+  "about",
+]);
 
 /** Handles the keyboard shortcuts while the component is mounted. */
 export function useShortcuts(appActions: Record<AppAction, () => void>): void {
   const store = useDocumentStore();
+  const view = useViewStore();
 
   const run: Record<ShortcutAction, () => void> = {
     ...appActions,
@@ -84,6 +122,9 @@ export function useShortcuts(appActions: Record<AppAction, () => void>): void {
     redo: () => store.redo(),
     selectAll: () => store.selectAll(),
     clearSelection: () => store.clearSelection(),
+    preview: () => {
+      if (store.focusedKey !== null) view.openPreview(store.focusedKey);
+    },
   };
 
   function onKeydown(event: KeyboardEvent): void {
@@ -93,10 +134,13 @@ export function useShortcuts(appActions: Record<AppAction, () => void>): void {
     if (document.querySelector("dialog[open]")) return;
     const action = shortcutAction(event);
     if (!action) return;
+    // Space on a focused button presses that button, as everywhere else.
+    if (action === "preview" && isPressable(event.target)) return;
     // Also stops the webview's own handling: without this Ctrl+R reloads the
     // page, Ctrl+A selects the interface text, Ctrl+S offers to save the
     // page as HTML and F1 opens the browser's help.
     event.preventDefault();
+    if (view.previewKey !== null && !ACTIONS_DURING_PREVIEW.has(action)) return;
     run[action]();
   }
 

@@ -24,11 +24,13 @@ vi.mock("./ipc", () => ({
   onFilesOpened: vi.fn(async () => () => {}),
 }));
 vi.mock("./pdf/render", () => ({
-  THUMB_WIDTH: 160,
   loadPdf: vi.fn(),
   releaseSource: vi.fn(),
   getCachedThumb: vi.fn(),
   requestThumb: vi.fn(),
+  pageSizeOf: vi.fn(),
+  renderPreview: vi.fn(),
+  releaseCanvas: vi.fn(),
 }));
 
 describe("App", () => {

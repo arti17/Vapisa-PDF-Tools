@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import en from "../i18n/en.json";
-import { shortcutAction, shortcutLabelKey, type ShortcutAction } from "./shortcuts";
+import {
+  isPressable,
+  isTextInput,
+  shortcutAction,
+  shortcutLabelKey,
+  type ShortcutAction,
+} from "./shortcuts";
 
 /** A key press; only the given fields differ from "no modifiers". */
 function press(fields: {
@@ -41,6 +47,7 @@ describe("shortcutAction on Windows", () => {
     expect(action({ key: "Backspace", code: "Backspace" })).toBe("delete");
     expect(action({ key: "Escape", code: "Escape" })).toBe("clearSelection");
     expect(action({ key: "F1", code: "F1" })).toBe("about");
+    expect(action({ key: " ", code: "Space" })).toBe("preview");
   });
 
   it("works with a non-Latin keyboard layout", () => {
@@ -57,6 +64,8 @@ describe("shortcutAction on Windows", () => {
     expect(action({ key: "p", code: "KeyP", ctrl: true })).toBeNull();
     expect(action({ key: "Delete", code: "Delete", ctrl: true })).toBeNull();
     expect(action({ key: "Delete", code: "Delete", shift: true })).toBeNull();
+    expect(action({ key: " ", code: "Space", shift: true })).toBeNull();
+    expect(action({ key: " ", code: "Space", ctrl: true })).toBeNull();
   });
 });
 
@@ -88,11 +97,49 @@ describe("shortcutLabelKey", () => {
       "rotateRight",
       "delete",
       "about",
+      "preview",
     ];
     for (const action of shown) {
       expect(en.shortcuts.windows).toHaveProperty(action);
       expect(en.shortcuts.mac).toHaveProperty(action);
     }
     expect(en.shortcuts.windows.undo).toBe("Ctrl+Z");
+  });
+});
+
+function element(html: string): Element {
+  const host = document.createElement("div");
+  host.innerHTML = html;
+  return host.firstElementChild!;
+}
+
+describe("isTextInput", () => {
+  it("is true for fields that are typed into", () => {
+    expect(isTextInput(element('<input type="text">'))).toBe(true);
+    expect(isTextInput(element("<input>"))).toBe(true);
+    expect(isTextInput(element("<textarea></textarea>"))).toBe(true);
+  });
+
+  it("is false for the thumbnail size slider, so shortcuts keep working after using it", () => {
+    expect(isTextInput(element('<input type="range">'))).toBe(false);
+  });
+
+  it("is false for everything else", () => {
+    expect(isTextInput(element("<button></button>"))).toBe(false);
+    expect(isTextInput(element("<div></div>"))).toBe(false);
+    expect(isTextInput(null)).toBe(false);
+  });
+});
+
+describe("isPressable", () => {
+  it("is true for a button and for anything inside one", () => {
+    expect(isPressable(element("<button></button>"))).toBe(true);
+    expect(isPressable(element("<button><span></span></button>").firstElementChild)).toBe(true);
+    expect(isPressable(element('<input type="range">'))).toBe(true);
+  });
+
+  it("is false for the page and its plain parts", () => {
+    expect(isPressable(element("<div></div>"))).toBe(false);
+    expect(isPressable(null)).toBe(false);
   });
 });

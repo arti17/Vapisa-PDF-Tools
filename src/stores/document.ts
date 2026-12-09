@@ -71,6 +71,8 @@ export const useDocumentStore = defineStore("document", () => {
   // pageKey; the anchor is where a Shift+click range starts.
   const selectedKeys = shallowRef<ReadonlySet<string>>(new Set());
   const anchorKey = ref<string | null>(null);
+  /** The page clicked last; it is the one Space opens in the large preview. */
+  const lastClickedKey = ref<string | null>(null);
 
   const fileName = computed(() => (filePath.value ? baseName(filePath.value) : null));
   // A document built with "Add files" from nothing has sources but no file yet.
@@ -85,6 +87,13 @@ export const useDocumentStore = defineStore("document", () => {
   const selectedPages = computed(() =>
     pages.value.filter((page) => selectedKeys.value.has(pageKey(page))),
   );
+  /** The page a single-page command acts on: the one clicked last, or the first selected. */
+  const focusedKey = computed(() => {
+    const last = lastClickedKey.value;
+    if (last !== null && selectedKeys.value.has(last)) return last;
+    const [first] = selectedPages.value;
+    return first ? pageKey(first) : null;
+  });
   // A PDF cannot have zero pages, so an emptied document cannot be written.
   const canSaveAs = computed(
     () => hasDocument.value && pages.value.length > 0 && savingName.value === null,
@@ -338,6 +347,7 @@ export const useDocumentStore = defineStore("document", () => {
     const index = keys.indexOf(key);
     if (index === -1) return;
 
+    lastClickedKey.value = key;
     const anchorIndex = anchorKey.value === null ? -1 : keys.indexOf(anchorKey.value);
     if (modifiers.range && anchorIndex !== -1) {
       // The anchor stays, so another Shift+click re-draws the range from it.
@@ -465,6 +475,7 @@ export const useDocumentStore = defineStore("document", () => {
     selectedKeys,
     selectedPages,
     selectedCount,
+    focusedKey,
     isSelected,
     clickPage,
     selectAll,

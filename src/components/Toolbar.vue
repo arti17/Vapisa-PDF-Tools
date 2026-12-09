@@ -12,10 +12,17 @@ const store = useDocumentStore();
 function tooltip(label: string, action: ShortcutAction): string {
   return t("toolbar.withShortcut", { label, shortcut: t(shortcutLabelKey(action)) });
 }
+
+// A button clicked with the mouse would keep the keyboard focus, and Space
+// would then press it again instead of opening the preview. Tab still
+// reaches the buttons.
+function keepFocus(event: MouseEvent): void {
+  if (event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+}
 </script>
 
 <template>
-  <header class="toolbar">
+  <header class="toolbar" @mousedown="keepFocus">
     <div class="toolbar__group">
       <button
         class="toolbar__button toolbar__button--primary"
@@ -119,14 +126,6 @@ function tooltip(label: string, action: ShortcutAction): string {
     <span v-else-if="store.savingName" class="toolbar__status">
       {{ t("toolbar.saving", { name: store.savingName }) }}
     </span>
-    <template v-else-if="store.hasDocument">
-      <span class="toolbar__status">
-        {{ t("toolbar.pageCount", { count: store.pages.length }, store.pages.length) }}
-      </span>
-      <span v-if="store.selectedCount > 0" class="toolbar__status">
-        {{ t("toolbar.selected", { count: store.selectedCount }) }}
-      </span>
-    </template>
 
     <button
       class="toolbar__button toolbar__button--last"

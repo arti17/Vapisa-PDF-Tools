@@ -4,6 +4,7 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { ThumbCache, type Thumb } from "./cache";
 import { FileProblemError, problemFromPdfjsError } from "./errors";
 import { TaskQueue, type TaskHandle } from "./queue";
+import { thumbRenderWidth } from "./thumbSize";
 import type { PageRef, PageSize, Source } from "./types";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -11,10 +12,6 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 /** Served by the pdfjs-assets plugin in vite.config.ts. */
 const ASSETS_URL = "/pdfjs/";
 
-/** Thumbnail width in CSS pixels; PageThumb.vue uses the same value for layout. */
-export const THUMB_WIDTH = 160;
-/** Above 2x the extra pixels are not visible at thumbnail size but cost memory. */
-const MAX_PIXEL_RATIO = 2;
 const MAX_PARALLEL_RENDERS = 2;
 
 const queue = new TaskQueue(MAX_PARALLEL_RENDERS);
@@ -126,9 +123,8 @@ async function renderThumb(source: Source, pageRef: PageRef): Promise<Thumb | nu
     // page.rotate is the rotation stored in the PDF itself.
     const rotation = (page.rotate + pageRef.rotation) % 360;
     const size = page.getViewport({ scale: 1, rotation });
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
     const viewport = page.getViewport({
-      scale: (THUMB_WIDTH * pixelRatio) / size.width,
+      scale: thumbRenderWidth(window.devicePixelRatio || 1) / size.width,
       rotation,
     });
 
@@ -142,9 +138,7 @@ async function renderThumb(source: Source, pageRef: PageRef): Promise<Thumb | nu
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, "image/jpeg", 0.85),
     );
-    // Releases the canvas backing store right away instead of waiting for GC.
-    canvas.width = 0;
-    canvas.height = 0;
+    releaseCanvas(canvas);
 
     if (!blob) throw new Error("Thumbnail encoding failed");
     if (released.has(source)) return null;
@@ -152,6 +146,82 @@ async function renderThumb(source: Source, pageRef: PageRef): Promise<Thumb | nu
   } finally {
     page.cleanup();
   }
+}
+
+// --- Large preview ---
+
+/** Size of a page in PDF points, as it is shown: with both rotations applied. */
+export async function pageSizeOf(source: Source, pageRef: PageRef): Promise<PageSize> {
+  const page = await source.pdfjsDoc.getPage(pageRef.pageIndex + 1);
+  const rotation = (page.rotate + pageRef.rotation) % 360;
+  const { width, height } = page.getViewport({ scale: 1, rotation });
+  return { width, height };
+}
+
+export interface PreviewRender {
+  /** Resolves to the drawn canvas, or to null if the render was cancelled. */
+  promise: Promise<HTMLCanvasElement | null>;
+  /** Stops the render, also in the middle of drawing. */
+  cancel(): void;
+}
+
+/**
+ * Draws one page for the large preview. `pixelsPerPoint` is the canvas
+ * resolution: the zoom times the screen's pixel ratio. Unlike thumbnails
+ * this is not queued or cached: only one page is on screen, and a new
+ * request replaces the old one.
+ */
+export function renderPreview(
+  source: Source,
+  pageRef: PageRef,
+  pixelsPerPoint: number,
+): PreviewRender {
+  let cancelled = false;
+  let stopDrawing: (() => void) | null = null;
+
+  async function run(): Promise<HTMLCanvasElement | null> {
+    const page = await source.pdfjsDoc.getPage(pageRef.pageIndex + 1);
+    if (cancelled) return null;
+
+    const rotation = (page.rotate + pageRef.rotation) % 360;
+    const viewport = page.getViewport({ scale: pixelsPerPoint, rotation });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+
+    const task = page.render({ canvas, viewport });
+    stopDrawing = () => task.cancel();
+    try {
+      await task.promise;
+    } catch (error) {
+      releaseCanvas(canvas);
+      // A cancelled render rejects; that is the expected way for it to end.
+      if (cancelled) return null;
+      throw error;
+    } finally {
+      page.cleanup();
+    }
+
+    if (cancelled) {
+      releaseCanvas(canvas);
+      return null;
+    }
+    return canvas;
+  }
+
+  return {
+    promise: run(),
+    cancel() {
+      cancelled = true;
+      stopDrawing?.();
+    },
+  };
+}
+
+/** Frees a canvas's pixel memory right away instead of waiting for GC. */
+export function releaseCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
 }
 
 /** Frees everything held for a source that is no longer part of the document. */

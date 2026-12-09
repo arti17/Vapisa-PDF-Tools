@@ -19,10 +19,13 @@
     "extractHint": "Save the selected pages as a new PDF",
     "about": "About",
     "withShortcut": "{label} ({shortcut})",
-    "pageCount": "{count} page | {count} pages",
-    "selected": "{count} selected",
     "opening": "Opening {name}...",
     "saving": "Saving {name}..."
+  },
+  "status": {
+    "pageCount": "{count} page | {count} pages",
+    "selected": "{count} selected",
+    "thumbSize": "Thumbnail size"
   },
   "shortcuts": {
     "windows": {
@@ -34,7 +37,14 @@
       "rotateLeft": "Ctrl+L",
       "rotateRight": "Ctrl+R",
       "delete": "Del",
-      "about": "F1"
+      "about": "F1",
+      "preview": "Space",
+      "closePreview": "Esc",
+      "previousPage": "Left",
+      "nextPage": "Right",
+      "zoomIn": "Ctrl++",
+      "zoomOut": "Ctrl+-",
+      "fitPage": "Ctrl+0"
     },
     "mac": {
       "open": "⌘O",
@@ -45,7 +55,14 @@
       "rotateLeft": "⌘L",
       "rotateRight": "⌘R",
       "delete": "⌫",
-      "about": "F1"
+      "about": "F1",
+      "preview": "Space",
+      "closePreview": "Esc",
+      "previousPage": "←",
+      "nextPage": "→",
+      "zoomIn": "⌘+",
+      "zoomOut": "⌘-",
+      "fitPage": "⌘0"
     }
   },
   "empty": {
@@ -76,6 +93,29 @@
   "page": {
     "label": "Page {number}",
     "dragCount": "{count} pages"
+  },
+  "menu": {
+    "label": "Page actions",
+    "preview": "Open preview",
+    "rotateLeft": "Rotate left",
+    "rotateRight": "Rotate right",
+    "extract": "Extract...",
+    "addFilesAfter": "Add files after...",
+    "delete": "Delete"
+  },
+  "preview": {
+    "label": "Page preview",
+    "position": "Page {number} of {count}",
+    "previous": "Previous page",
+    "next": "Next page",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "zoom": "{percent}%",
+    "fitPage": "Fit page",
+    "fitWidth": "Fit width",
+    "rotateLeft": "Rotate left",
+    "rotateRight": "Rotate right",
+    "close": "Close"
   },
   "about": {
     "version": "Version {version}",

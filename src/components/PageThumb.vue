@@ -3,8 +3,9 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef, watch } 
 import { useI18n } from "vue-i18n";
 import type { Thumb } from "../pdf/cache";
 import type { TaskHandle } from "../pdf/queue";
-import { getCachedThumb, requestThumb, THUMB_WIDTH } from "../pdf/render";
+import { getCachedThumb, requestThumb } from "../pdf/render";
 import type { PageRef, Source } from "../pdf/types";
+import { useViewStore } from "../stores/view";
 import { visibilityKey } from "./visibility";
 
 const props = defineProps<{
@@ -17,7 +18,13 @@ const props = defineProps<{
   groupSize: number;
 }>();
 
-const emit = defineEmits<{ select: [event: MouseEvent] }>();
+const emit = defineEmits<{
+  select: [event: MouseEvent];
+  /** Double click: show the page large. */
+  open: [];
+  /** Right click: show the page menu at the pointer. */
+  menu: [event: MouseEvent];
+}>();
 
 // Template note: <figure> must stay the only root node, with no comment next
 // to it. vuedraggable finds the dragged page through the component's root
@@ -26,6 +33,7 @@ const emit = defineEmits<{ select: [event: MouseEvent] }>();
 // the thumbnails clears the selection.
 
 const { t } = useI18n();
+const view = useViewStore();
 const tracker = inject(visibilityKey);
 
 const element = ref<HTMLElement>();
@@ -41,6 +49,12 @@ const aspectRatio = computed(() => {
   const { width, height } = props.source.firstPageSize;
   return props.page.rotation % 180 === 0 ? width / height : height / width;
 });
+
+// A double click with Ctrl or Shift held is two selection clicks, not "open".
+function onDoubleClick(event: MouseEvent): void {
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+  emit("open");
+}
 
 function load(): void {
   if (thumb.value || request) return;
@@ -99,8 +113,10 @@ watch(
     :aria-selected="selected"
     :aria-label="t('page.label', { number })"
     @click.stop="emit('select', $event)"
+    @dblclick.stop="onDoubleClick"
+    @contextmenu.prevent.stop="emit('menu', $event)"
   >
-    <div class="thumb__frame" :style="{ width: `${THUMB_WIDTH}px`, aspectRatio }">
+    <div class="thumb__frame" :style="{ width: `${view.thumbSize}px`, aspectRatio }">
       <img v-if="thumb" class="thumb__image" :src="thumb.url" alt="" draggable="false" />
       <!-- Shown only on the copy that follows the cursor during a drag. -->
       <span v-if="groupSize > 1" class="thumb__drag-count">
