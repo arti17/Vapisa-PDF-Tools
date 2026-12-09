@@ -27,6 +27,35 @@ pub fn startup_files(pending: tauri::State<'_, PendingLaunches>) -> Vec<Launch> 
     pending.take_all()
 }
 
+/// Returns those of the given paths that already exist on disk.
+///
+/// The frontend calls this before writing several files at once (Split), so
+/// it can ask one question about replacing instead of overwriting silently.
+///
+/// `Vec<String>` in the arguments is a JSON array of strings on the JS side:
+/// `invoke("existing_files", { paths: ["C:/a.pdf", "C:/b.pdf"] })`.
+///
+/// `async` for the same reason as `read_file`: checking many files on a slow
+/// network drive must not freeze the window.
+#[tauri::command]
+pub async fn existing_files(paths: Vec<String>) -> Vec<String> {
+    which_exist(paths)
+}
+
+/// The logic of `existing_files`, as a plain function so that tests can call
+/// it without Tauri.
+fn which_exist(paths: Vec<String>) -> Vec<String> {
+    // `into_iter()` consumes the vector and hands out the Strings themselves
+    // (not references), so the ones that pass the filter can be returned
+    // without copying. `filter` keeps the items for which the closure
+    // returns true; `|path| ...` is a closure, Rust's arrow function.
+    // `collect()` builds the result; its type comes from the return type.
+    paths
+        .into_iter()
+        .filter(|path| Path::new(path).exists())
+        .collect()
+}
+
 /// Reads a whole file and returns its raw bytes to the frontend.
 ///
 /// `#[tauri::command]` is an attribute macro: it generates the glue code that
@@ -175,6 +204,27 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn reports_only_the_paths_that_exist() {
+        let dir = test_dir("exists");
+        let present = dir.join("present.pdf");
+        let missing = dir.join("missing.pdf");
+        fs::write(&present, b"x").unwrap();
+
+        // `to_string_lossy` turns a path into text; `into_owned` makes it a
+        // String we own.
+        let as_text = |path: &PathBuf| path.to_string_lossy().into_owned();
+        let found = which_exist(vec![as_text(&present), as_text(&missing)]);
+
+        assert_eq!(found, vec![as_text(&present)]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reports_nothing_for_an_empty_list() {
+        assert!(which_exist(Vec::new()).is_empty());
     }
 
     #[test]

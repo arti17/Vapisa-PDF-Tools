@@ -5,6 +5,7 @@ import AboutDialog from "./components/AboutDialog.vue";
 import DropZone from "./components/DropZone.vue";
 import PageGrid from "./components/PageGrid.vue";
 import PagePreview from "./components/PagePreview.vue";
+import SplitDialog from "./components/SplitDialog.vue";
 import StatusBar from "./components/StatusBar.vue";
 import Toolbar from "./components/Toolbar.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
@@ -21,6 +22,7 @@ const store = useDocumentStore();
 const view = useViewStore();
 const files = useFileActions();
 const aboutOpen = ref(false);
+const splitOpen = ref(false);
 useShortcuts({
   open: files.open,
   save: files.save,
@@ -94,6 +96,7 @@ onBeforeUnmount(() => {
       @save="files.save()"
       @save-as="files.saveAs()"
       @extract="files.extract()"
+      @split="splitOpen = true"
       @about="aboutOpen = true"
     />
 
@@ -131,6 +134,7 @@ onBeforeUnmount(() => {
     </main>
 
     <DropZone @drop="files.openDropped($event)" />
+    <SplitDialog :open="splitOpen" @close="splitOpen = false" @split="files.split($event)" />
     <AboutDialog :open="aboutOpen" @close="aboutOpen = false" @install="installUpdate" />
   </div>
 </template>

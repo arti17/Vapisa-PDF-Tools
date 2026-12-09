@@ -87,7 +87,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::read_file,
             commands::write_file,
-            commands::startup_files
+            commands::startup_files,
+            commands::existing_files
         ])
         // `generate_context!()` is a macro (note the `!`): at compile time it
         // reads tauri.conf.json and embeds the config and icons in the binary.

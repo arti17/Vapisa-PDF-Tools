@@ -1,12 +1,21 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readFile, writeFile } from "../ipc";
+import { A4_PORTRAIT, blankPdf } from "../pdf/blank";
 import { buildPdf, ProtectedPdfError } from "../pdf/build";
 import { imageToPdf } from "../pdf/images";
 import { FileProblemError } from "../pdf/errors";
-import { loadPdf, releaseSource, type LoadedPdf } from "../pdf/render";
+import { loadPdf, pageSizeOf, releaseSource, type LoadedPdf } from "../pdf/render";
 import { pageKey } from "../pdf/types";
-import { baseName, HISTORY_LIMIT, isPdfPath, siblingPath, useDocumentStore } from "./document";
+import {
+  baseName,
+  folderOf,
+  HISTORY_LIMIT,
+  isPdfPath,
+  joinPath,
+  siblingPath,
+  useDocumentStore,
+} from "./document";
 
 // The store is tested without Tauri and without pdf.js.
 vi.mock("../ipc", () => ({ readFile: vi.fn(), writeFile: vi.fn() }));
@@ -22,8 +31,17 @@ vi.mock("../pdf/images", async (importOriginal) => ({
 }));
 vi.mock("../pdf/render", () => ({
   loadPdf: vi.fn(),
+  pageSizeOf: vi.fn(),
   releaseSource: vi.fn(),
 }));
+// pdf-lib is exercised in blank.test.ts; here a blank page is just some bytes.
+vi.mock("../pdf/blank", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../pdf/blank")>()),
+  blankPdf: vi.fn(),
+}));
+
+/** What the mocked blankPdf returns. */
+const BLANK_PDF = new ArrayBuffer(24);
 
 /** What the mocked imageToPdf returns: stands for the one-page PDF made from an image. */
 const IMAGE_PDF = new ArrayBuffer(16);
@@ -47,6 +65,8 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async () => fakePdf(1));
   vi.mocked(releaseSource).mockReset();
+  vi.mocked(pageSizeOf).mockReset().mockResolvedValue({ width: 400, height: 300 });
+  vi.mocked(blankPdf).mockReset().mockResolvedValue(BLANK_PDF);
   vi.mocked(writeFile).mockReset().mockResolvedValue();
   vi.mocked(buildPdf).mockReset().mockResolvedValue(BUILT_PDF);
   vi.mocked(imageToPdf).mockReset().mockResolvedValue(IMAGE_PDF);
@@ -66,6 +86,30 @@ describe("siblingPath", () => {
     expect(siblingPath("C:\\docs\\report.pdf", "part.pdf")).toBe("C:\\docs\\part.pdf");
     expect(siblingPath("/docs/report.pdf", "part.pdf")).toBe("/docs/part.pdf");
     expect(siblingPath("report.pdf", "part.pdf")).toBe("part.pdf");
+  });
+});
+
+describe("folderOf", () => {
+  it("returns the folder without the trailing separator", () => {
+    expect(folderOf("C:\\docs\\report.pdf")).toBe("C:\\docs");
+    expect(folderOf("/docs/report.pdf")).toBe("/docs");
+  });
+
+  it("returns nothing for a bare file name or an empty path", () => {
+    expect(folderOf("report.pdf")).toBe("");
+    expect(folderOf("")).toBe("");
+  });
+});
+
+describe("joinPath", () => {
+  it("joins with the separator the folder uses", () => {
+    expect(joinPath("C:\\out", "a.pdf")).toBe("C:\\out\\a.pdf");
+    expect(joinPath("/home/out", "a.pdf")).toBe("/home/out/a.pdf");
+  });
+
+  it("does not double a separator the folder already ends with", () => {
+    expect(joinPath("C:\\", "a.pdf")).toBe("C:\\a.pdf");
+    expect(joinPath("/home/out/", "a.pdf")).toBe("/home/out/a.pdf");
   });
 });
 
@@ -844,6 +888,107 @@ describe("add files", () => {
     expect(store.canUndo).toBe(false);
     // first.pdf was released by the open, slow.pdf by the abandoned add.
     expect(releaseSource).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("blank page", () => {
+  it("goes after the last selected page, sized like it, and becomes the selection", async () => {
+    const { store, key } = await openDocument(4);
+    const original = store.pages;
+    const sourceCount = store.sources.size;
+    store.clickPage(key(1));
+    store.clickPage(key(2), { toggle: true });
+    vi.mocked(loadPdf).mockResolvedValue(fakePdf(1));
+
+    await store.insertBlankPage();
+
+    expect(store.pages).toHaveLength(5);
+    expect(store.sources.size).toBe(sourceCount + 1);
+    const blank = store.pages[2];
+    expect(store.pages.filter((page) => page !== blank)).toEqual(original);
+    expect(store.sources.get(blank.sourceId)?.bytes).toBe(BLANK_PDF);
+    // Sized like page 2, the page before it.
+    expect(vi.mocked(pageSizeOf).mock.calls[0][1]).toBe(store.pages[1]);
+    expect(blankPdf).toHaveBeenCalledWith({ width: 400, height: 300 });
+    expect(store.selectedKeys).toEqual(new Set([pageKey(blank)]));
+    expect(store.focusedKey).toBe(pageKey(blank));
+    expect(store.dirty).toBe(true);
+  });
+
+  it("goes at the end when nothing is selected", async () => {
+    const { store } = await openDocument(3);
+    const last = store.pages[2];
+    vi.mocked(loadPdf).mockResolvedValue(fakePdf(1));
+
+    await store.insertBlankPage();
+
+    expect(store.pages).toHaveLength(4);
+    expect(store.pages[2]).toBe(last);
+    expect(vi.mocked(pageSizeOf).mock.calls[0][1]).toBe(last);
+  });
+
+  it("is undone and redone as one step", async () => {
+    const { store } = await openDocument(3);
+    vi.mocked(loadPdf).mockResolvedValue(fakePdf(1));
+    await store.insertBlankPage();
+
+    store.undo();
+    expect(store.pages).toHaveLength(3);
+    expect(store.dirty).toBe(false);
+    expect(store.selectedCount).toBe(0);
+
+    store.redo();
+    expect(store.pages).toHaveLength(4);
+  });
+
+  it("gives each blank page its own key, so two can be selected apart", async () => {
+    const { store } = await openDocument(1);
+    vi.mocked(loadPdf).mockResolvedValue(fakePdf(1));
+
+    await store.insertBlankPage();
+    await store.insertBlankPage();
+
+    expect(new Set(store.pages.map(pageKey)).size).toBe(3);
+  });
+
+  it("starts a new A4 document when nothing is open", async () => {
+    const store = useDocumentStore();
+    vi.mocked(loadPdf).mockResolvedValue(fakePdf(1));
+
+    await store.insertBlankPage();
+
+    expect(blankPdf).toHaveBeenCalledWith(A4_PORTRAIT);
+    expect(pageSizeOf).not.toHaveBeenCalled();
+    expect(store.hasDocument).toBe(true);
+    expect(store.fileName).toBeNull();
+    expect(store.pages).toHaveLength(1);
+  });
+
+  it("reports a failure and leaves the document alone", async () => {
+    const { store } = await openDocument(3);
+    vi.mocked(blankPdf).mockRejectedValue(new Error("out of memory"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await store.insertBlankPage();
+
+    expect(store.pages).toHaveLength(3);
+    expect(store.dirty).toBe(false);
+    expect(store.errors).toEqual([{ key: "errors.blankFailed" }]);
+  });
+
+  it("is dropped if another document is opened while it is being made", async () => {
+    const { store } = await openDocument(3);
+    let finish!: (bytes: ArrayBuffer) => void;
+    vi.mocked(blankPdf).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+
+    const inserting = store.insertBlankPage();
+    vi.mocked(loadPdf).mockResolvedValue(fakePdf(2));
+    await store.openPdf("/docs/other.pdf");
+    finish(BLANK_PDF);
+    await inserting;
+
+    expect(store.fileName).toBe("other.pdf");
+    expect(store.pages).toHaveLength(2);
   });
 });
 

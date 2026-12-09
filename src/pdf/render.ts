@@ -1,4 +1,4 @@
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
+import { getDocument, GlobalWorkerOptions, PDFWorker, type PDFDocumentProxy } from "pdfjs-dist";
 // `?url` makes Vite emit the worker as a separate file and gives us its URL.
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { ThumbCache, type Thumb } from "./cache";
@@ -19,6 +19,18 @@ const cache = new ThumbCache();
 const inFlight = new Map<string, TaskHandle<Thumb>>();
 /** Sources whose thumbnails must no longer be cached (a render may still be finishing). */
 const released = new WeakSet<Source>();
+
+// Left to itself pdf.js starts a worker thread for every document it opens.
+// A document here can be made of many sources (each added file, image and
+// blank page is one), so they all share one worker, started on first use.
+// A shared worker also outlives the documents: closing one leaves it running.
+let sharedWorker: PDFWorker | null = null;
+
+function worker(): PDFWorker {
+  // A worker whose thread has died (destroyed) cannot be reused.
+  if (!sharedWorker || sharedWorker.destroyed) sharedWorker = new PDFWorker();
+  return sharedWorker;
+}
 
 export interface LoadedPdf {
   doc: PDFDocumentProxy;
@@ -56,6 +68,7 @@ async function openDocument(bytes: ArrayBuffer): Promise<PDFDocumentProxy> {
     // side. The original bytes are needed again to build the PDF on save, so
     // pdf.js gets a copy.
     data: new Uint8Array(bytes.slice(0)),
+    worker: worker(),
     cMapUrl: `${ASSETS_URL}cmaps/`,
     cMapPacked: true,
     standardFontDataUrl: `${ASSETS_URL}standard_fonts/`,

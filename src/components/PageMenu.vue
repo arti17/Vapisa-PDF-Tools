@@ -12,7 +12,8 @@ const props = defineProps<{
   y: number;
 }>();
 
-type Command = "preview" | "rotateLeft" | "rotateRight" | "extract" | "addFiles" | "delete";
+type Command =
+  "preview" | "rotateLeft" | "rotateRight" | "extract" | "addFiles" | "insertBlank" | "delete";
 
 const emit = defineEmits<{
   close: [];
@@ -21,6 +22,7 @@ const emit = defineEmits<{
   rotateRight: [];
   extract: [];
   addFiles: [];
+  insertBlank: [];
   delete: [];
 }>();
 
@@ -43,6 +45,7 @@ const items: Item[] = [
   { command: "rotateRight", label: "menu.rotateRight", shortcut: "rotateRight" },
   { command: "extract", label: "menu.extract", disabled: !store.canExtract, separated: true },
   { command: "addFiles", label: "menu.addFilesAfter" },
+  { command: "insertBlank", label: "menu.insertBlank" },
   { command: "delete", label: "menu.delete", shortcut: "delete", separated: true },
 ];
 
@@ -66,6 +69,8 @@ function run(command: Command): void {
       return emit("extract");
     case "addFiles":
       return emit("addFiles");
+    case "insertBlank":
+      return emit("insertBlank");
     case "delete":
       return emit("delete");
   }

@@ -3,7 +3,15 @@ import { useI18n } from "vue-i18n";
 import { shortcutLabelKey, type ShortcutAction } from "../composables/shortcuts";
 import { useDocumentStore } from "../stores/document";
 
-defineEmits<{ open: []; addFiles: []; save: []; saveAs: []; extract: []; about: [] }>();
+defineEmits<{
+  open: [];
+  addFiles: [];
+  save: [];
+  saveAs: [];
+  extract: [];
+  split: [];
+  about: [];
+}>();
 
 const { t } = useI18n();
 const store = useDocumentStore();
@@ -39,6 +47,14 @@ function keepFocus(event: MouseEvent): void {
         @click="$emit('addFiles')"
       >
         {{ t("toolbar.addFiles") }}
+      </button>
+      <button
+        class="toolbar__button"
+        type="button"
+        :title="t('toolbar.blankPageHint')"
+        @click="store.insertBlankPage()"
+      >
+        {{ t("toolbar.blankPage") }}
       </button>
       <button
         class="toolbar__button"
@@ -117,6 +133,15 @@ function keepFocus(event: MouseEvent): void {
         @click="$emit('extract')"
       >
         {{ t("toolbar.extract") }}
+      </button>
+      <button
+        class="toolbar__button"
+        type="button"
+        :disabled="!store.canSaveAs"
+        :title="t('toolbar.splitHint')"
+        @click="$emit('split')"
+      >
+        {{ t("toolbar.split") }}
       </button>
     </div>
 

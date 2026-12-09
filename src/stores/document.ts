@@ -1,17 +1,19 @@
 import { defineStore } from "pinia";
 import { computed, markRaw, ref, shallowRef } from "vue";
 import { readFile, writeFile } from "../ipc";
+import { A4_PORTRAIT, blankPdf } from "../pdf/blank";
 import { buildPdf, ProtectedPdfError } from "../pdf/build";
 import { fileProblemOf, FileProblemError, type FileProblem } from "../pdf/errors";
 import { imageKindOf, imageToPdf } from "../pdf/images";
-import { loadPdf, releaseSource } from "../pdf/render";
+import { loadPdf, pageSizeOf, releaseSource } from "../pdf/render";
 import { pageKey, type PageRef, type Rotation, type Source } from "../pdf/types";
 
 /** An error to show to the user: an i18n key plus the file it is about. */
 export type DocumentError =
   | { key: `errors.file.${FileProblem}`; name: string }
   | { key: "errors.saveFailed"; name: string }
-  | { key: "errors.saveProtected" };
+  | { key: "errors.saveProtected" }
+  | { key: "errors.blankFailed" };
 
 /** How a click on a page changes the selection. */
 export interface ClickModifiers {
@@ -34,6 +36,18 @@ export function baseName(path: string): string {
 
 export function isPdfPath(path: string): boolean {
   return path.toLowerCase().endsWith(".pdf");
+}
+
+/** The folder part of a path, without the trailing separator; "" if there is none. */
+export function folderOf(path: string): string {
+  const folderEnd = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return folderEnd === -1 ? "" : path.slice(0, folderEnd);
+}
+
+/** A file in a folder, joined with the separator the folder's path already uses. */
+export function joinPath(folder: string, fileName: string): string {
+  const separator = folder.includes("\\") ? "\\" : "/";
+  return folder.replace(/[\\/]+$/, "") + separator + fileName;
 }
 
 /** Replaces the file name in a path, keeping the folder and its separator style. */
@@ -243,6 +257,56 @@ export const useDocumentStore = defineStore("document", () => {
     // The added pages become the selection, so they are easy to spot and move.
     selectedKeys.value = new Set(newPages.map(pageKey));
     anchorKey.value = pageKey(newPages[0]);
+  }
+
+  /**
+   * Inserts an empty page after the last selected page, or at the end when
+   * nothing is selected. It gets the size of the page before it, as that
+   * page is shown (rotation applied), or A4 when it is the first page. With
+   * no document open this starts a new, unnamed one.
+   */
+  async function insertBlankPage(): Promise<void> {
+    const openId = lastOpenId;
+    const lastSelected = pages.value.findLastIndex((page) => isSelected(pageKey(page)));
+    const before = pages.value[lastSelected === -1 ? pages.value.length - 1 : lastSelected];
+    const beforeSource = before && sources.value.get(before.sourceId);
+
+    let source: Source;
+    try {
+      const size = before && beforeSource ? await pageSizeOf(beforeSource, before) : A4_PORTRAIT;
+      const bytes = await blankPdf(size);
+      const { doc, pageCount, firstPageSize } = await loadPdf(bytes);
+      // A blank page has no file; nothing reads the path of such a source
+      // except to suggest a folder, and an empty path suggests none.
+      source = markRaw({
+        id: crypto.randomUUID(),
+        path: "",
+        bytes,
+        pdfjsDoc: doc,
+        kind: "pdf",
+        pageCount,
+        firstPageSize,
+      });
+    } catch (cause) {
+      console.error("Failed to insert a blank page", cause);
+      errors.value = [{ key: "errors.blankFailed" }];
+      return;
+    }
+    // Another document was opened while the page was being made.
+    if (openId !== lastOpenId) return releaseSource(source);
+
+    // Found again, not remembered as a number: the pages may have changed
+    // while the blank page was being made.
+    const beforeIndex = before ? pages.value.indexOf(before) : -1;
+    const insertAt = beforeIndex === -1 ? pages.value.length : beforeIndex + 1;
+    const [blank] = pagesOf([source]);
+
+    errors.value = [];
+    sources.value = new Map([...sources.value, [source.id, source]]);
+    commit([...pages.value.slice(0, insertAt), blank, ...pages.value.slice(insertAt)]);
+    selectedKeys.value = new Set([pageKey(blank)]);
+    anchorKey.value = pageKey(blank);
+    lastClickedKey.value = pageKey(blank);
   }
 
   /**
@@ -465,6 +529,7 @@ export const useDocumentStore = defineStore("document", () => {
     openPdf,
     addFiles,
     newFromFiles,
+    insertBlankPage,
     clearErrors,
     canSave,
     canSaveAs,

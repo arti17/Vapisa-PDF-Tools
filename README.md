@@ -18,6 +18,8 @@ Everything happens on your computer. Files are never uploaded anywhere.
 - Add other PDFs and JPG/PNG images after the selected page or at the end
 - Build a new PDF from several images (each image becomes an A4 page)
 - Extract the selected pages into a new PDF
+- Split a document into several files: every page, every N pages, or by page ranges
+- Insert blank pages
 - Save and Save as, with undo and redo for every edit
 
 ### Explorer integration

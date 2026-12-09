@@ -55,6 +55,35 @@ export function pickSavePath(defaultPath: string, filterName: string): Promise<s
   return save({ defaultPath, filters: [{ name: filterName, extensions: ["pdf"] }] });
 }
 
+/** Shows the native folder dialog. Resolves to null if the user cancels. */
+export function pickFolder(title: string, defaultPath?: string): Promise<string | null> {
+  return open({ directory: true, multiple: false, title, defaultPath });
+}
+
+/** Asks the Rust `existing_files` command which of the paths are already on disk. */
+export function existingFiles(paths: string[]): Promise<string[]> {
+  return invoke<string[]>("existing_files", { paths });
+}
+
+export interface ReplaceDialogTexts {
+  title: string;
+  message: string;
+  replace: string;
+  cancel: string;
+}
+
+/** Asks whether existing files may be replaced. Closing the dialog counts as "no". */
+export async function askReplaceFiles(texts: ReplaceDialogTexts): Promise<boolean> {
+  const pressed = await message(texts.message, {
+    title: texts.title,
+    kind: "warning",
+    buttons: { ok: texts.replace, cancel: texts.cancel },
+  });
+  // A custom button normally reports its own label; "Ok" is what the same
+  // button reports where the system dialog cannot show custom labels.
+  return pressed === texts.replace || pressed === "Ok";
+}
+
 export type UnsavedChoice = "save" | "discard" | "cancel";
 
 export interface UnsavedDialogTexts {

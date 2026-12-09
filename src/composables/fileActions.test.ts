@@ -4,14 +4,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
 import { i18n } from "../i18n";
 import {
+  askReplaceFiles,
   askUnsavedChanges,
+  existingFiles,
   pickFilesToAdd,
+  pickFolder,
   pickPdfFile,
   pickSavePath,
   readFile,
   writeFile,
 } from "../ipc";
 import { buildPdf } from "../pdf/build";
+import { useSplitStore } from "../stores/split";
 import { loadPdf, type LoadedPdf } from "../pdf/render";
 import { pageKey } from "../pdf/types";
 import { useDocumentStore } from "../stores/document";
@@ -24,6 +28,9 @@ vi.mock("../ipc", () => ({
   pickFilesToAdd: vi.fn(),
   pickSavePath: vi.fn(),
   askUnsavedChanges: vi.fn(),
+  pickFolder: vi.fn(),
+  existingFiles: vi.fn(),
+  askReplaceFiles: vi.fn(),
 }));
 vi.mock("../pdf/render", () => ({ loadPdf: vi.fn(), releaseSource: vi.fn() }));
 vi.mock("../pdf/images", async (importOriginal) => ({
@@ -96,6 +103,9 @@ beforeEach(() => {
   vi.mocked(pickFilesToAdd).mockReset().mockResolvedValue([]);
   vi.mocked(pickSavePath).mockReset().mockResolvedValue(null);
   vi.mocked(askUnsavedChanges).mockReset().mockResolvedValue("cancel");
+  vi.mocked(pickFolder).mockReset().mockResolvedValue(null);
+  vi.mocked(existingFiles).mockReset().mockResolvedValue([]);
+  vi.mocked(askReplaceFiles).mockReset().mockResolvedValue(false);
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -393,6 +403,111 @@ describe("extract", () => {
     await actions.extract();
 
     expect(pickSavePath).not.toHaveBeenCalled();
+  });
+});
+
+describe("split", () => {
+  const parts = [
+    { from: 1, to: 2 },
+    { from: 3, to: 3 },
+    { from: 4, to: 5 },
+  ];
+  const writtenPaths = () => vi.mocked(writeFile).mock.calls.map(([path]) => path);
+
+  it("asks for a folder, starting in the document's, and writes one file per part", async () => {
+    const { actions, store } = await setup(5);
+    vi.mocked(pickFolder).mockResolvedValue("D:\\out");
+
+    expect(await actions.split(parts)).toBe(true);
+
+    expect(vi.mocked(pickFolder).mock.calls[0][1]).toBe("C:\\docs");
+    expect(writtenPaths()).toEqual([
+      "D:\\out\\report - pages 1-2.pdf",
+      "D:\\out\\report - page 3.pdf",
+      "D:\\out\\report - pages 4-5.pdf",
+    ]);
+    expect(vi.mocked(buildPdf).mock.calls.map(([pages]) => pages)).toEqual([
+      store.pages.slice(0, 2),
+      store.pages.slice(2, 3),
+      store.pages.slice(3, 5),
+    ]);
+    expect(useSplitStore().status).toBe("done");
+    // Splitting is not an edit.
+    expect(store.dirty).toBe(false);
+  });
+
+  it("writes the document as edited: order and rotation", async () => {
+    const { actions, store } = await setup(3);
+    vi.mocked(pickFolder).mockResolvedValue("/out");
+    const third = store.pages[2];
+    store.movePage(pageKey(third), 0);
+    store.clickPage(pageKey(third));
+    store.rotateSelected("right");
+
+    await actions.split([{ from: 1, to: 1 }]);
+
+    expect(vi.mocked(buildPdf).mock.calls[0][0]).toEqual([{ ...third, rotation: 90 }]);
+    expect(writtenPaths()).toEqual(["/out/report - page 1.pdf"]);
+  });
+
+  it("writes nothing when the folder dialog is cancelled", async () => {
+    const { actions } = await setup(5);
+
+    expect(await actions.split(parts)).toBe(false);
+
+    expect(existingFiles).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("asks once before replacing existing files, and writes nothing on cancel", async () => {
+    const { actions } = await setup(5);
+    vi.mocked(pickFolder).mockResolvedValue("D:\\out");
+    vi.mocked(existingFiles).mockResolvedValue([
+      "D:\\out\\report - page 3.pdf",
+      "D:\\out\\report - pages 4-5.pdf",
+    ]);
+
+    expect(await actions.split(parts)).toBe(false);
+
+    expect(vi.mocked(existingFiles).mock.calls[0][0]).toHaveLength(3);
+    expect(askReplaceFiles).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(askReplaceFiles).mock.calls[0][0].message).toContain("2 files");
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("replaces existing files when the user agrees", async () => {
+    const { actions } = await setup(5);
+    vi.mocked(pickFolder).mockResolvedValue("D:\\out");
+    vi.mocked(existingFiles).mockResolvedValue(["D:\\out\\report - page 3.pdf"]);
+    vi.mocked(askReplaceFiles).mockResolvedValue(true);
+
+    expect(await actions.split(parts)).toBe(true);
+    expect(writeFile).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not ask about replacing when no file exists", async () => {
+    const { actions } = await setup(5);
+    vi.mocked(pickFolder).mockResolvedValue("D:\\out");
+
+    await actions.split(parts);
+    expect(askReplaceFiles).not.toHaveBeenCalled();
+  });
+
+  it("names the files after Untitled for a document without a file", async () => {
+    const { actions } = await setup(0);
+    await actions.openDropped(["C:\\in\\a.png", "C:\\in\\b.png"]);
+    vi.mocked(pickFolder).mockResolvedValue("C:\\out");
+
+    await actions.split([{ from: 1, to: 2 }]);
+
+    expect(vi.mocked(pickFolder).mock.calls[0][1]).toBe("C:\\in");
+    expect(writtenPaths()).toEqual(["C:\\out\\Untitled - pages 1-2.pdf"]);
+  });
+
+  it("does nothing without parts", async () => {
+    const { actions } = await setup(5);
+    expect(await actions.split([])).toBe(false);
+    expect(pickFolder).not.toHaveBeenCalled();
   });
 });
 

@@ -1,7 +1,18 @@
 import { useI18n } from "vue-i18n";
-import { askUnsavedChanges, pickFilesToAdd, pickPdfFile, pickSavePath, type Launch } from "../ipc";
+import {
+  askReplaceFiles,
+  askUnsavedChanges,
+  existingFiles,
+  pickFilesToAdd,
+  pickFolder,
+  pickPdfFile,
+  pickSavePath,
+  type Launch,
+} from "../ipc";
+import type { Part } from "../pdf/split";
 import { pageKey } from "../pdf/types";
-import { isPdfPath, siblingPath, useDocumentStore } from "../stores/document";
+import { folderOf, isPdfPath, joinPath, siblingPath, useDocumentStore } from "../stores/document";
+import { useSplitStore } from "../stores/split";
 
 /**
  * 1-based positions of the selected pages, summarized for a file name:
@@ -30,6 +41,7 @@ function withPdfExtension(path: string): string {
 export function useFileActions() {
   const { t } = useI18n();
   const store = useDocumentStore();
+  const splitStore = useSplitStore();
 
   let asking = false;
 
@@ -132,9 +144,14 @@ export function useFileActions() {
     return store.save();
   }
 
+  /** The document's name without ".pdf", for building other file names from it. */
+  function documentStem(): string {
+    return documentName().replace(/\.pdf$/i, "");
+  }
+
   /** Suggested name for the extracted file, e.g. "report - pages 2-5.pdf". */
   function extractFileName(): string {
-    const name = documentName().replace(/\.pdf$/i, "");
+    const name = documentStem();
     const positions = store.pages.flatMap((page, index) =>
       store.isSelected(pageKey(page)) ? [index + 1] : [],
     );
@@ -155,5 +172,63 @@ export function useFileActions() {
     if (path) await store.extractSelected(withPdfExtension(path));
   }
 
-  return { confirmDiscard, open, addFiles, openDropped, openLaunch, save, saveAs, extract };
+  /** Name of one file of a split, e.g. "report - pages 4-10.pdf". */
+  function partFileName(part: Part): string {
+    const name = documentStem();
+    const stem =
+      part.from === part.to
+        ? t("files.extractPage", { name, page: part.from })
+        : t("files.extractRange", { name, from: part.from, to: part.to });
+    return `${stem}.pdf`;
+  }
+
+  /**
+   * Writes the document as several files, one per part, into a folder the
+   * user picks. The document itself is not changed. Resolves to false if the
+   * user backed out before anything was written; how the writing went is in
+   * the split store.
+   */
+  async function split(parts: Part[]): Promise<boolean> {
+    // The pages as they are now: the dialogs below take time, and the files
+    // must match what the user saw when choosing the parts.
+    const pages = store.pages;
+    const sources = store.sources;
+    if (parts.length === 0 || pages.length === 0) return false;
+
+    const [firstSource] = sources.values();
+    const suggested = folderOf(store.filePath ?? firstSource?.path ?? "");
+    const folder = await pickFolder(t("split.chooseFolder"), suggested || undefined);
+    if (folder === null) return false;
+
+    const files = parts.map((part) => ({
+      path: joinPath(folder, partFileName(part)),
+      pages: pages.slice(part.from - 1, part.to),
+    }));
+
+    const existing = await existingFiles(files.map((file) => file.path));
+    if (existing.length > 0) {
+      const replace = await askReplaceFiles({
+        title: t("split.replaceTitle"),
+        message: t("split.replaceMessage", { count: existing.length }, existing.length),
+        replace: t("split.replace"),
+        cancel: t("split.cancel"),
+      });
+      if (!replace) return false;
+    }
+
+    await splitStore.run(files, sources);
+    return true;
+  }
+
+  return {
+    confirmDiscard,
+    open,
+    addFiles,
+    openDropped,
+    openLaunch,
+    save,
+    saveAs,
+    extract,
+    split,
+  };
 }

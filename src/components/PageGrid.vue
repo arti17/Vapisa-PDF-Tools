@@ -161,6 +161,7 @@ onBeforeUnmount(() => observer?.disconnect());
       @rotate-right="store.rotateSelected('right')"
       @extract="emit('extract')"
       @add-files="emit('addFiles')"
+      @insert-blank="store.insertBlankPage()"
       @delete="store.deleteSelected()"
     />
   </div>
